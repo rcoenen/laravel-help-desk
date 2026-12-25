@@ -1009,6 +1009,44 @@ lists only the requester's own tickets. See its
 [Multi-company portals](https://github.com/jeffersongoncalves/filament-help-desk#6-multi-company-portals)
 section ([jeffersongoncalves/filament-help-desk#125](https://github.com/jeffersongoncalves/filament-help-desk/pull/125)).
 
+## Tickets About Any Record
+
+A ticket can optionally reference any Eloquent model in your application — an order, an
+invoice, a project, or anything else — using a nullable polymorphic relation (`about_type`
+and a 64-character string `about_id`, so integer IDs, UUIDs, and ULIDs all work).
+
+### Upgrading
+
+Publish and run the `add_about_to_help_desk_tickets_table` migration:
+
+```bash
+php artisan vendor:publish --tag=help-desk-migrations
+php artisan migrate
+```
+
+### Creating and Reading
+
+Pass `'about' => $record` (an Eloquent `Model` or `null`) to `TicketService::create()` /
+`HelpDesk::createTicket()`. Passing any other value throws `InvalidArgumentException`.
+
+```php
+use JeffersonGoncalves\HelpDesk\Facades\HelpDesk;
+use JeffersonGoncalves\HelpDesk\Models\Ticket;
+
+$ticket = HelpDesk::createTicket([
+    'department_id' => $department->id,
+    'title' => 'Billing question',
+    'description' => 'Need a copy of this invoice.',
+    'about' => $invoice,
+], $user);
+
+$ticket->about; // $invoice (MorphTo)
+
+Ticket::query()->about($invoice)->get();
+```
+
+In factories, use `Ticket::factory()->about($invoice)`.
+
 ## Exceptions
 
 Lookups and status changes throw rather than returning null, so a controller can let them

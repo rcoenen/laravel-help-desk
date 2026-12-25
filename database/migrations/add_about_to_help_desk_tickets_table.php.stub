@@ -1,0 +1,28 @@
+<?php
+
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+use JeffersonGoncalves\HelpDesk\Database\HelpDeskMigration;
+
+return new class extends HelpDeskMigration
+{
+    public function up(): void
+    {
+        Schema::table('help_desk_tickets', function (Blueprint $table) {
+            // Nullable: tickets do not have to be tied to a specific record.
+            // String(64) for about_id so integer ids, UUIDs and ULIDs all fit.
+            $table->string('about_type')->nullable()->after('company_id');
+            $table->string('about_id', 64)->nullable()->after('about_type');
+
+            $table->index(['about_type', 'about_id']);
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::table('help_desk_tickets', function (Blueprint $table) {
+            $table->dropIndex(['about_type', 'about_id']);
+            $table->dropColumn(['about_type', 'about_id']);
+        });
+    }
+};

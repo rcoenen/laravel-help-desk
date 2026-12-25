@@ -6,6 +6,7 @@ use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 use JeffersonGoncalves\HelpDesk\Contracts\TicketRepository;
 use JeffersonGoncalves\HelpDesk\Enums\TicketPriority;
 use JeffersonGoncalves\HelpDesk\Enums\TicketStatus;
@@ -26,7 +27,15 @@ class TicketService implements TicketRepository
 {
     public function create(array $data, Model $user): Ticket
     {
-        return DB::transaction(function () use ($data, $user) {
+        $hasAbout = array_key_exists('about', $data);
+        $about = $data['about'] ?? null;
+        unset($data['about']);
+
+        if ($hasAbout && $about !== null && ! $about instanceof Model) {
+            throw new InvalidArgumentException('The [about] value must be an Eloquent model or null.');
+        }
+
+        return DB::transaction(function () use ($data, $user, $hasAbout, $about) {
             // Not a column: the package has no companies table, so the label
             // travels in metadata the way the requester's name does.
             $companyName = $data['company_name'] ?? null;
@@ -36,6 +45,11 @@ class TicketService implements TicketRepository
             $ticket->fill($data);
             $ticket->user_type = $user->getMorphClass();
             $ticket->user_id = $user->getKey();
+
+            if ($hasAbout) {
+                $ticket->about_type = $about?->getMorphClass();
+                $ticket->about_id = $about !== null ? (string) $about->getKey() : null;
+            }
 
             // Copied, not joined: another application sharing this database
             // cannot load the requester, and a later rename or delete must not
