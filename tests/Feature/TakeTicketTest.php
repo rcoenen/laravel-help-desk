@@ -121,3 +121,17 @@ it('keeps replies unrestricted when only_owner_replies is off', function () {
         ->and($ticket->canBeAnsweredBy($this->second))->toBeTrue()
         ->and($this->comments->addReply($ticket, $this->second, 'Anyone can reply')->body)->toBe('Anyone can reply');
 });
+
+it('runs an application\'s own rules on saving a ticket when it is taken', function () {
+    $ticket = makeTakeableTicket($this->department, $this->requester);
+
+    Ticket::saving(function (Ticket $saving): void {
+        if ($saving->isDirty('assigned_to_id')) {
+            throw new DomainException('not allowed');
+        }
+    });
+
+    expect(fn () => $this->tickets->take($ticket, $this->first))->toThrow(DomainException::class)
+        ->and(fn () => $this->tickets->takeOver($ticket, $this->first))->toThrow(DomainException::class)
+        ->and($ticket->fresh()->assigned_to_id)->toBeNull();
+});
