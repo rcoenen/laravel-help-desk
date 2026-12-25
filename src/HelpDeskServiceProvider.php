@@ -10,6 +10,7 @@ use JeffersonGoncalves\HelpDesk\Api\Repositories\ApiTicketRepository;
 use JeffersonGoncalves\HelpDesk\Commands\CheckSlaBreachesCommand;
 use JeffersonGoncalves\HelpDesk\Commands\CleanInboundEmailsCommand;
 use JeffersonGoncalves\HelpDesk\Commands\CloseStaleTicketsCommand;
+use JeffersonGoncalves\HelpDesk\Commands\EraseFilesCommand;
 use JeffersonGoncalves\HelpDesk\Commands\PollImapMailboxCommand;
 use JeffersonGoncalves\HelpDesk\Commands\RunAutomationsCommand;
 use JeffersonGoncalves\HelpDesk\Contracts\AttachmentRepository;
@@ -41,9 +42,11 @@ use JeffersonGoncalves\HelpDesk\Services\AutomationService;
 use JeffersonGoncalves\HelpDesk\Services\CommentService;
 use JeffersonGoncalves\HelpDesk\Services\DepartmentService;
 use JeffersonGoncalves\HelpDesk\Services\FeedbackService;
+use JeffersonGoncalves\HelpDesk\Services\FileEraser;
 use JeffersonGoncalves\HelpDesk\Services\InboundEmailService;
 use JeffersonGoncalves\HelpDesk\Services\KnowledgeBaseService;
 use JeffersonGoncalves\HelpDesk\Services\SlaService;
+use JeffersonGoncalves\HelpDesk\Services\TicketEraser;
 use JeffersonGoncalves\HelpDesk\Services\TicketService;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
@@ -83,6 +86,7 @@ class HelpDeskServiceProvider extends PackageServiceProvider
                 'add_about_to_help_desk_tickets_table',
                 'add_requester_seen_to_help_desk_tickets_table',
                 'add_only_owner_replies_to_help_desk_departments_table',
+                'create_help_desk_pending_file_deletions_table',
             ])
             ->hasTranslations()
             ->hasRoute('webhooks')
@@ -92,6 +96,7 @@ class HelpDeskServiceProvider extends PackageServiceProvider
                 CloseStaleTicketsCommand::class,
                 CheckSlaBreachesCommand::class,
                 RunAutomationsCommand::class,
+                EraseFilesCommand::class,
             ]);
     }
 
@@ -126,6 +131,8 @@ class HelpDeskServiceProvider extends PackageServiceProvider
         $this->app->singleton(SlaService::class);
         $this->app->singleton(AutomationService::class);
         $this->app->singleton(KnowledgeBaseService::class);
+        $this->app->singleton(FileEraser::class);
+        $this->app->singleton(TicketEraser::class);
 
         $this->bindRepositories();
 
