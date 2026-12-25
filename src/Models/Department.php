@@ -21,6 +21,7 @@ use JeffersonGoncalves\HelpDesk\Database\Factories\DepartmentFactory;
  * @property string|null $description
  * @property string|null $email
  * @property bool $is_active
+ * @property bool $only_owner_replies
  * @property int $sort_order
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
@@ -36,17 +37,23 @@ class Department extends Model
 
     protected $table = 'help_desk_departments';
 
+    protected $attributes = [
+        'only_owner_replies' => false,
+    ];
+
     protected $fillable = [
         'name',
         'slug',
         'description',
         'email',
         'is_active',
+        'only_owner_replies',
         'sort_order',
     ];
 
     protected $casts = [
         'is_active' => 'boolean',
+        'only_owner_replies' => 'boolean',
         'sort_order' => 'integer',
     ];
 

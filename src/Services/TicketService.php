@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use JeffersonGoncalves\HelpDesk\Contracts\TicketRepository;
+use JeffersonGoncalves\HelpDesk\Enums\HistoryAction;
 use JeffersonGoncalves\HelpDesk\Enums\TicketPriority;
 use JeffersonGoncalves\HelpDesk\Enums\TicketStatus;
 use JeffersonGoncalves\HelpDesk\Events\TicketAssigned;
@@ -21,6 +22,7 @@ use JeffersonGoncalves\HelpDesk\Events\TicketUpdated;
 use JeffersonGoncalves\HelpDesk\Exceptions\InvalidStatusTransitionException;
 use JeffersonGoncalves\HelpDesk\Exceptions\TicketNotFoundException;
 use JeffersonGoncalves\HelpDesk\Models\Ticket;
+use JeffersonGoncalves\HelpDesk\Models\TicketHistory;
 use JeffersonGoncalves\HelpDesk\Models\TicketWatcher;
 
 class TicketService implements TicketRepository
@@ -135,6 +137,93 @@ class TicketService implements TicketRepository
         event(new TicketAssigned($ticket, $operator, $assignedBy));
 
         return $ticket;
+    }
+
+    /**
+     * Atomically claim an unassigned ticket. Returns false when someone else
+     * already holds it, without firing events or touching history.
+     */
+    public function take(Ticket $ticket, Model $operator): bool
+    {
+        $affected = Ticket::query()
+            ->whereKey($ticket->getKey())
+            ->whereNull('assigned_to_id')
+            ->update([
+                'assigned_to_type' => $operator->getMorphClass(),
+                'assigned_to_id' => $operator->getKey(),
+            ]);
+
+        if ($affected !== 1) {
+            return false;
+        }
+
+        $ticket->assigned_to_type = $operator->getMorphClass();
+        $ticket->assigned_to_id = $operator->getKey();
+        $ticket->syncOriginalAttributes(['assigned_to_type', 'assigned_to_id']);
+        $ticket->unsetRelation('assignedTo');
+
+        event(new TicketAssigned($ticket, $operator, $operator));
+
+        return true;
+    }
+
+    /**
+     * Reassign a ticket to the given operator, recording both the previous
+     * owner and the new one in the ticket history.
+     */
+    public function takeOver(Ticket $ticket, Model $operator): void
+    {
+        DB::transaction(function () use ($ticket, $operator): void {
+            $current = Ticket::query()->lockForUpdate()->findOrFail($ticket->getKey());
+
+            $previousType = $current->assigned_to_type;
+            $previousId = $current->assigned_to_id;
+            $operatorType = $operator->getMorphClass();
+            $operatorId = $operator->getKey();
+
+            if ($previousType === $operatorType && (string) $previousId === (string) $operatorId) {
+                return;
+            }
+
+            $previousOwner = $current->resolvedAssignedTo();
+
+            Ticket::query()
+                ->whereKey($current->getKey())
+                ->update([
+                    'assigned_to_type' => $operatorType,
+                    'assigned_to_id' => $operatorId,
+                ]);
+
+            $ticket->assigned_to_type = $operatorType;
+            $ticket->assigned_to_id = $operatorId;
+            $ticket->syncOriginalAttributes(['assigned_to_type', 'assigned_to_id']);
+            $ticket->unsetRelation('assignedTo');
+
+            $operatorName = $operator->getAttribute('name') ?? "#{$operatorId}";
+            $previousName = $previousOwner?->getAttribute('name') ?? ($previousId !== null ? "#{$previousId}" : null);
+
+            $description = $previousId !== null
+                ? "Ticket taken over from {$previousName} by {$operatorName}."
+                : "Ticket taken by {$operatorName}.";
+
+            TicketHistory::create([
+                'ticket_id' => $current->id,
+                'performer_type' => $operatorType,
+                'performer_id' => $operatorId,
+                'action' => HistoryAction::Assigned,
+                'field' => 'assigned_to',
+                'old_value' => $previousId !== null ? (string) $previousId : null,
+                'new_value' => (string) $operatorId,
+                'description' => $description,
+                'metadata' => array_filter([
+                    'performer' => TicketHistory::snapshotOf($operator),
+                    'previous_assigned_to_type' => $previousType,
+                    'previous_assigned_to_id' => $previousId,
+                    'previous_assignee' => $previousOwner ? TicketHistory::snapshotOf($previousOwner) : null,
+                    'taken_over' => true,
+                ], fn ($value) => $value !== null),
+            ]);
+        });
     }
 
     public function unassign(Ticket $ticket, ?Model $performer = null): Ticket
