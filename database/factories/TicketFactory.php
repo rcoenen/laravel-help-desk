@@ -52,6 +52,14 @@ class TicketFactory extends Factory
         ]);
     }
 
+    public function about(Model $record): static
+    {
+        return $this->state(fn () => [
+            'about_type' => $record->getMorphClass(),
+            'about_id' => (string) $record->getKey(),
+        ]);
+    }
+
     public function status(TicketStatus $status): static
     {
         return $this->state(fn () => ['status' => $status]);

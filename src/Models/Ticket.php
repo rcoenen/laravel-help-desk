@@ -43,6 +43,8 @@ use JeffersonGoncalves\HelpDesk\Enums\TicketStatus;
  * @property string $source
  * @property string|null $app_key
  * @property string|null $company_id
+ * @property string|null $about_type
+ * @property string|null $about_id
  * @property-read string|null $company_name
  * @property-read string|null $app_name
  * @property string|null $email_message_id
@@ -65,6 +67,7 @@ use JeffersonGoncalves\HelpDesk\Enums\TicketStatus;
  * @property-read string|null $requester_name
  * @property-read string|null $requester_email
  * @property-read Model|null $assignedTo
+ * @property-read Model|null $about
  * @property-read Department $department
  * @property-read Category|null $category
  * @property-read SlaPolicy|null $slaPolicy
@@ -115,6 +118,8 @@ class Ticket extends Model
         'source',
         'app_key',
         'company_id',
+        'about_type',
+        'about_id',
         'email_message_id',
         'closed_at',
         'due_at',
@@ -312,6 +317,12 @@ class Ticket extends Model
         return $this->resolveMorphed('assignedTo', 'assigned_to_type');
     }
 
+    /** @return MorphTo<Model, $this> */
+    public function about(): MorphTo
+    {
+        return $this->morphTo('about');
+    }
+
     /** @return BelongsTo<Department, $this> */
     public function department(): BelongsTo
     {
@@ -407,6 +418,24 @@ class Ticket extends Model
         return $companyId === null
             ? $query->whereNull('company_id')
             : $query->where('company_id', $companyId);
+    }
+
+    /**
+     * Tickets attached to a specific record of the application.
+     *
+     * Both columns are always matched, and the key is cast to string so
+     * integer ids, UUIDs and ULIDs all compare safely against `about_id`.
+     *
+     * @param  Builder<static>  $query
+     * @return Builder<static>
+     */
+    public function scopeAbout(Builder $query, Model $record): Builder
+    {
+        $table = $query->getModel()->getTable();
+
+        return $query
+            ->where("{$table}.about_type", $record->getMorphClass())
+            ->where("{$table}.about_id", (string) $record->getKey());
     }
 
     /** @param Builder<static> $query */
