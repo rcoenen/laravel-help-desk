@@ -70,4 +70,17 @@ return [
         'title' => 'Título: :title',
         'action' => 'Ver Chamado',
     ],
+
+    'guest_reply' => [
+        'subject' => 'Re: :title (:reference)',
+        'greeting' => 'Olá!',
+        'reference' => 'Referência: :reference',
+    ],
+
+    'guest_confirmation' => [
+        'subject' => 'Recebemos sua mensagem (:reference)',
+        'greeting' => 'Olá!',
+        'body' => 'Recebemos sua mensagem e vamos respondê-la.',
+        'reference' => 'Referência: :reference',
+    ],
 ];

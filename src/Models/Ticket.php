@@ -32,8 +32,8 @@ use JeffersonGoncalves\HelpDesk\Enums\TicketStatus;
  * @property string $reference_number
  * @property int $department_id
  * @property int|null $category_id
- * @property string $user_type
- * @property int $user_id
+ * @property string|null $user_type
+ * @property int|null $user_id
  * @property string|null $assigned_to_type
  * @property int|null $assigned_to_id
  * @property string $title
@@ -62,8 +62,8 @@ use JeffersonGoncalves\HelpDesk\Enums\TicketStatus;
  * @property Carbon|null $updated_at
  * @property Carbon|null $deleted_at
  * @property-read Model|null $user
- * @property-read string|null $requester_name
- * @property-read string|null $requester_email
+ * @property string|null $requester_name
+ * @property string|null $requester_email
  * @property-read Model|null $assignedTo
  * @property-read Department $department
  * @property-read Category|null $category
@@ -106,6 +106,8 @@ class Ticket extends Model
         'category_id',
         'user_type',
         'user_id',
+        'requester_email',
+        'requester_name',
         'assigned_to_type',
         'assigned_to_id',
         'title',
@@ -228,14 +230,89 @@ class Ticket extends Model
         return $this->resolveMorphed('user', 'user_type');
     }
 
-    protected function requesterName(): Attribute
+    public function requesterName(): ?string
     {
-        return Attribute::get(fn (): ?string => $this->snapshotField('user', 'user_type', 'requester', 'name'));
+        return $this->attributes['requester_name']
+            ?? $this->snapshotField('user', 'user_type', 'requester', 'name');
     }
 
-    protected function requesterEmail(): Attribute
+    public function requesterEmail(): ?string
     {
-        return Attribute::get(fn (): ?string => $this->snapshotField('user', 'user_type', 'requester', 'email'));
+        return $this->attributes['requester_email']
+            ?? $this->snapshotField('user', 'user_type', 'requester', 'email');
+    }
+
+    public function getRequesterNameAttribute(): ?string
+    {
+        return $this->requesterName();
+    }
+
+    public function getRequesterEmailAttribute(): ?string
+    {
+        return $this->requesterEmail();
+    }
+
+    public function setRequesterEmailAttribute(?string $value): void
+    {
+        $this->attributes['requester_email'] = filled($value) ? mb_strtolower(trim($value)) : null;
+    }
+
+    /**
+     * Whether the requester is known by email address only. Reads the column
+     * and not the accessor: a ticket of another application, or one that came
+     * back over the API, may lack the user as well and is no guest's.
+     */
+    public function isFromGuest(): bool
+    {
+        return $this->user_type === null && filled($this->attributes['requester_email'] ?? null);
+    }
+
+    public function isFromGuestWithEmail(?string $email): bool
+    {
+        return $this->isFromGuest()
+            && mb_strtolower(trim((string) $email)) === $this->attributes['requester_email'];
+    }
+
+    /**
+     * Whether the requester wrote this comment. Comparing the author columns
+     * is not enough: for a guest ticket and a system comment both are null.
+     */
+    public function isRequesterComment(TicketComment $comment): bool
+    {
+        if ($this->isFromGuest()) {
+            return $comment->isFromGuest();
+        }
+
+        return $this->user_type !== null
+            && $comment->author_type === $this->user_type
+            && (string) $comment->author_id === (string) $this->user_id;
+    }
+
+    /**
+     * The Message-IDs of the first and the latest mail from a guest, oldest
+     * first, for the threading headers of a mail to them. Anything that is not
+     * one well-formed id is left out, because it was written by the sender.
+     *
+     * @return list<string>
+     */
+    public function requesterMessageIds(): array
+    {
+        $latest = $this->comments()
+            ->whereNull('author_type')
+            ->where('author_email', $this->requesterEmail())
+            ->whereNotNull('email_message_id')
+            ->latest('id')
+            ->value('email_message_id');
+
+        $ids = array_map(
+            fn (?string $id): string => '<'.trim((string) $id, " \t\n\r<>").'>',
+            [$this->email_message_id, $latest],
+        );
+
+        return array_values(array_unique(array_filter(
+            $ids,
+            fn (string $id): bool => preg_match('/^<[\x21-\x3B\x3D\x3F-\x7E]+>$/D', $id) === 1,
+        )));
     }
 
     /**
@@ -250,6 +327,11 @@ class Ticket extends Model
             $requester->notify($notification);
 
             return;
+        }
+
+        if ($this->isFromGuest() && method_exists($notification, 'afterCommit')) {
+            // The record of the mail must not be rolled back once it is sent.
+            $notification->afterCommit();
         }
 
         if ($this->requester_email !== null) {

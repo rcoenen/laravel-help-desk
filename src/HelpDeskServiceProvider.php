@@ -39,8 +39,10 @@ use JeffersonGoncalves\HelpDesk\Listeners\TrackSlaPause;
 use JeffersonGoncalves\HelpDesk\Services\AttachmentService;
 use JeffersonGoncalves\HelpDesk\Services\AutomationService;
 use JeffersonGoncalves\HelpDesk\Services\CommentService;
+use JeffersonGoncalves\HelpDesk\Services\ConfirmationMailer;
 use JeffersonGoncalves\HelpDesk\Services\DepartmentService;
 use JeffersonGoncalves\HelpDesk\Services\FeedbackService;
+use JeffersonGoncalves\HelpDesk\Services\GuestLimit;
 use JeffersonGoncalves\HelpDesk\Services\InboundEmailService;
 use JeffersonGoncalves\HelpDesk\Services\KnowledgeBaseService;
 use JeffersonGoncalves\HelpDesk\Services\SlaService;
@@ -80,6 +82,10 @@ class HelpDeskServiceProvider extends PackageServiceProvider
                 'create_help_desk_kb_articles_table',
                 'change_settings_to_text_in_help_desk_email_channels_table',
                 'add_email_notifications_to_help_desk_department_operator_table',
+                'add_guest_requester_to_help_desk_tickets_table',
+                'add_guest_author_to_help_desk_ticket_comments_table',
+                'add_guest_mail_to_help_desk_departments_table',
+                'create_help_desk_outbound_emails_table',
             ])
             ->hasTranslations()
             ->hasRoute('webhooks')
@@ -123,6 +129,8 @@ class HelpDeskServiceProvider extends PackageServiceProvider
         $this->app->singleton(SlaService::class);
         $this->app->singleton(AutomationService::class);
         $this->app->singleton(KnowledgeBaseService::class);
+        $this->app->singleton(GuestLimit::class);
+        $this->app->singleton(ConfirmationMailer::class);
 
         $this->bindRepositories();
 

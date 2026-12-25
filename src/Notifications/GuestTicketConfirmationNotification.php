@@ -1,0 +1,52 @@
+<?php
+
+namespace JeffersonGoncalves\HelpDesk\Notifications;
+
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Notifications\Messages\MailMessage;
+use Illuminate\Notifications\Notification;
+use JeffersonGoncalves\HelpDesk\Models\OutboundEmail;
+use JeffersonGoncalves\HelpDesk\Models\Ticket;
+use JeffersonGoncalves\HelpDesk\Notifications\Concerns\MailsGuestRequester;
+
+/**
+ * Tells a requester without an account that their message arrived. Repeats
+ * nothing they wrote, not even the subject: the sender address is no proof,
+ * and this must not carry someone's text to a third person. To use other
+ * words, extend it, override message() and set
+ * `help-desk.notifications.guest.confirmation`.
+ */
+class GuestTicketConfirmationNotification extends Notification implements ShouldQueue
+{
+    use MailsGuestRequester, Queueable;
+
+    public function __construct(
+        public readonly Ticket $ticket,
+    ) {
+        $this->queue = config('help-desk.notifications.queue', 'default');
+    }
+
+    public function via(object $notifiable): array
+    {
+        return ['mail'];
+    }
+
+    public function toMail(object $notifiable): MailMessage
+    {
+        return $this->forGuest($this->message(), OutboundEmail::KIND_CONFIRMATION);
+    }
+
+    protected function message(): MailMessage
+    {
+        return (new MailMessage)
+            ->subject(__('help-desk::notifications.guest_confirmation.subject', [
+                'reference' => $this->ticket->reference_number,
+            ]))
+            ->greeting(__('help-desk::notifications.guest_confirmation.greeting'))
+            ->line(__('help-desk::notifications.guest_confirmation.body'))
+            ->line(__('help-desk::notifications.guest_confirmation.reference', [
+                'reference' => $this->ticket->reference_number,
+            ]));
+    }
+}

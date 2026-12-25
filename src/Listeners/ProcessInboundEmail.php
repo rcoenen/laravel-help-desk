@@ -64,6 +64,7 @@ class ProcessInboundEmail implements ShouldQueue
             'in_reply_to' => $inboundEmail->in_reply_to,
             'references' => $inboundEmail->references,
             'subject' => $inboundEmail->subject,
+            'from_address' => $parsedEmail['from_address'],
         ]);
 
         if ($ticket) {
@@ -76,9 +77,11 @@ class ProcessInboundEmail implements ShouldQueue
                 return;
             }
 
-            $comment = $this->commentService->addReply($ticket, $user, $body, [
-                'email_message_id' => $inboundEmail->message_id,
-            ]);
+            $options = ['email_message_id' => $inboundEmail->message_id];
+
+            $comment = $ticket->isFromGuest()
+                ? $this->commentService->addGuestReply($ticket, $parsedEmail['from_address'], $parsedEmail['from_name'], $body, $options)
+                : $this->commentService->addReply($ticket, $user, $body, $options);
 
             $inboundEmail->markProcessed($ticket->id, $comment->id);
         } else {

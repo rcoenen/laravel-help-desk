@@ -3,7 +3,6 @@
 namespace JeffersonGoncalves\HelpDesk\Models;
 
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -32,8 +31,8 @@ use JeffersonGoncalves\HelpDesk\Enums\CommentType;
  * @property Carbon|null $deleted_at
  * @property-read Ticket $ticket
  * @property-read Model|null $author
- * @property-read string|null $author_name
- * @property-read string|null $author_email
+ * @property string|null $author_name
+ * @property string|null $author_email
  * @property-read Collection<int, TicketAttachment> $attachments
  */
 class TicketComment extends Model
@@ -46,6 +45,8 @@ class TicketComment extends Model
         'ticket_id',
         'author_type',
         'author_id',
+        'author_email',
+        'author_name',
         'body',
         'type',
         'is_internal',
@@ -84,14 +85,29 @@ class TicketComment extends Model
         return $this->resolveMorphed('author', 'author_type');
     }
 
-    protected function authorName(): Attribute
+    public function getAuthorNameAttribute(): ?string
     {
-        return Attribute::get(fn (): ?string => $this->snapshotField('author', 'author_type', 'author', 'name'));
+        return $this->attributes['author_name']
+            ?? $this->snapshotField('author', 'author_type', 'author', 'name');
     }
 
-    protected function authorEmail(): Attribute
+    public function getAuthorEmailAttribute(): ?string
     {
-        return Attribute::get(fn (): ?string => $this->snapshotField('author', 'author_type', 'author', 'email'));
+        return $this->attributes['author_email']
+            ?? $this->snapshotField('author', 'author_type', 'author', 'email');
+    }
+
+    public function setAuthorEmailAttribute(?string $value): void
+    {
+        $this->attributes['author_email'] = filled($value) ? mb_strtolower(trim($value)) : null;
+    }
+
+    /**
+     * Whether someone without an account wrote this, as opposed to the system.
+     */
+    public function isFromGuest(): bool
+    {
+        return $this->author_type === null && filled($this->attributes['author_email'] ?? null);
     }
 
     /** @return HasMany<TicketAttachment, $this> */

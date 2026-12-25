@@ -1,0 +1,36 @@
+<?php
+
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+use JeffersonGoncalves\HelpDesk\Database\HelpDeskMigration;
+
+return new class extends HelpDeskMigration
+{
+    public function up(): void
+    {
+        Schema::table('help_desk_departments', function (Blueprint $table) {
+            $table->boolean('accepts_guest_mail')->default(false);
+            $table->unsignedInteger('daily_guest_limit')->nullable();
+            $table->boolean('reply_text_in_mail')->default(false);
+            $table->string('mail_from_address')->nullable();
+            $table->string('mail_from_name')->nullable();
+            $table->boolean('mail_confirmation')->nullable()->default(false);
+            $table->boolean('confirmation_once_a_day')->nullable()->default(false);
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::table('help_desk_departments', function (Blueprint $table) {
+            $table->dropColumn([
+                'accepts_guest_mail',
+                'daily_guest_limit',
+                'reply_text_in_mail',
+                'mail_from_address',
+                'mail_from_name',
+                'mail_confirmation',
+                'confirmation_once_a_day',
+            ]);
+        });
+    }
+};

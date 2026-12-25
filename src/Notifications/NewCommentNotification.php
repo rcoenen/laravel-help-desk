@@ -6,12 +6,14 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
+use JeffersonGoncalves\HelpDesk\Models\OutboundEmail;
 use JeffersonGoncalves\HelpDesk\Models\Ticket;
 use JeffersonGoncalves\HelpDesk\Models\TicketComment;
+use JeffersonGoncalves\HelpDesk\Notifications\Concerns\MailsGuestRequester;
 
 class NewCommentNotification extends Notification implements ShouldQueue
 {
-    use Queueable;
+    use MailsGuestRequester, Queueable;
 
     public function __construct(
         public readonly Ticket $ticket,
@@ -27,8 +29,10 @@ class NewCommentNotification extends Notification implements ShouldQueue
 
     public function toMail(object $notifiable): MailMessage
     {
-        $author = $this->comment->author;
-        $authorName = method_exists($author, 'getName') ? $author->getName() : ($author->name ?? 'System');
+        $author = $this->comment->resolvedAuthor();
+        $authorName = $author !== null && method_exists($author, 'getName')
+            ? $author->getName()
+            : ($this->comment->author_name ?? 'System');
 
         $message = (new MailMessage)
             ->subject(__('help-desk::notifications.comment_added.subject', [
@@ -40,6 +44,10 @@ class NewCommentNotification extends Notification implements ShouldQueue
                 'author' => $authorName,
             ]))
             ->action(__('help-desk::notifications.comment_added.action'), $this->ticket->notificationUrl($notifiable));
+
+        if ($this->isForGuest($notifiable)) {
+            return $this->forGuest($message, OutboundEmail::KIND_COMMENT_NOTICE, $this->comment);
+        }
 
         if (config('help-desk.email.threading_enabled', true)) {
             $this->addThreadingHeaders($message);

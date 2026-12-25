@@ -7,11 +7,13 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 use JeffersonGoncalves\HelpDesk\Enums\TicketStatus;
+use JeffersonGoncalves\HelpDesk\Models\OutboundEmail;
 use JeffersonGoncalves\HelpDesk\Models\Ticket;
+use JeffersonGoncalves\HelpDesk\Notifications\Concerns\MailsGuestRequester;
 
 class TicketStatusChangedNotification extends Notification implements ShouldQueue
 {
-    use Queueable;
+    use MailsGuestRequester, Queueable;
 
     public function __construct(
         public readonly Ticket $ticket,
@@ -41,6 +43,10 @@ class TicketStatusChangedNotification extends Notification implements ShouldQueu
                 'to' => $this->newStatus->label(),
             ]))
             ->action(__('help-desk::notifications.ticket_status_changed.action'), $this->ticket->notificationUrl($notifiable));
+
+        if ($this->isForGuest($notifiable)) {
+            return $this->forGuest($message, OutboundEmail::KIND_STATUS);
+        }
 
         if (config('help-desk.email.threading_enabled', true)) {
             $this->addThreadingHeaders($message);

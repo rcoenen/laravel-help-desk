@@ -1,0 +1,26 @@
+<?php
+
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+use JeffersonGoncalves\HelpDesk\Database\HelpDeskMigration;
+
+return new class extends HelpDeskMigration
+{
+    public function up(): void
+    {
+        Schema::create('help_desk_outbound_emails', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('ticket_id')->constrained('help_desk_tickets')->cascadeOnDelete();
+            $table->foreignId('comment_id')->nullable()->constrained('help_desk_ticket_comments')->nullOnDelete();
+            $table->string('message_id')->unique();
+            $table->string('to_address')->index();
+            $table->string('kind', 32);
+            $table->timestamps();
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('help_desk_outbound_emails');
+    }
+};

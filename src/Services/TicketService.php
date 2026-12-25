@@ -6,6 +6,7 @@ use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 use JeffersonGoncalves\HelpDesk\Contracts\TicketRepository;
 use JeffersonGoncalves\HelpDesk\Enums\TicketPriority;
 use JeffersonGoncalves\HelpDesk\Enums\TicketStatus;
@@ -26,7 +27,45 @@ class TicketService implements TicketRepository
 {
     public function create(array $data, Model $user): Ticket
     {
-        return DB::transaction(function () use ($data, $user) {
+        return $this->open($data, Ticket::snapshotOf($user), [
+            'user_type' => $user->getMorphClass(),
+            'user_id' => $user->getKey(),
+            'requester_email' => null,
+            'requester_name' => null,
+        ]);
+    }
+
+    /**
+     * A ticket for someone known by email address only. No account is looked
+     * up, also when the address belongs to one: an address is no proof of who
+     * is writing.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function createForGuest(array $data, string $email, ?string $name = null): Ticket
+    {
+        if (! filled($email)) {
+            throw new InvalidArgumentException('A guest ticket needs an email address.');
+        }
+
+        $name = filled($name) ? Str::limit(trim($name), 255, '') : null;
+
+        return $this->open($data, array_filter(['name' => $name, 'email' => mb_strtolower(trim($email))]), [
+            'user_type' => null,
+            'user_id' => null,
+            'requester_email' => $email,
+            'requester_name' => $name,
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @param  array<string, mixed>  $snapshot
+     * @param  array<string, mixed>  $requester
+     */
+    protected function open(array $data, array $snapshot, array $requester): Ticket
+    {
+        return DB::transaction(function () use ($data, $snapshot, $requester) {
             // Not a column: the package has no companies table, so the label
             // travels in metadata the way the requester's name does.
             $companyName = $data['company_name'] ?? null;
@@ -34,14 +73,13 @@ class TicketService implements TicketRepository
 
             $ticket = new Ticket;
             $ticket->fill($data);
-            $ticket->user_type = $user->getMorphClass();
-            $ticket->user_id = $user->getKey();
+            $ticket->fill($requester);
 
             // Copied, not joined: another application sharing this database
             // cannot load the requester, and a later rename or delete must not
             // rewrite who opened the ticket.
             $ticket->metadata = array_merge($ticket->metadata ?? [], [
-                'requester' => Ticket::snapshotOf($user),
+                'requester' => $snapshot,
             ], filled($companyName) ? ['company' => ['name' => (string) $companyName]] : []);
 
             if (! isset($data['source'])) {
