@@ -1251,9 +1251,38 @@ EmailChannel::create([
 When an inbound email is received, the package resolves it to an existing ticket using:
 1. `In-Reply-To` header
 2. `References` header
-3. Subject line reference number (e.g., `HD-00001`)
+3. Subject line reference number (e.g., `HD-00001`), unless `help-desk.email.inbound.match_subject_reference` is off
 
-If no match is found, a new ticket is created.
+If no match is found, a new ticket is created. A ticket of a requester without an account is only matched when the sender is that requester.
+
+### Requesters Without an Account
+
+```php
+$ticket = app(TicketService::class)->createForGuest($data, 'ada@example.com', 'Ada Lovelace');
+
+$ticket->isFromGuest();   // true, also when the address belongs to an account
+$ticket->user;            // null
+$ticket->requester_email; // 'ada@example.com'
+
+app(CommentService::class)->addGuestReply($ticket, 'ada@example.com', 'Ada Lovelace', $body);
+```
+
+Use `$ticket->isRequesterComment($comment)` to tell the requester's comments from the others. The author columns are null for a guest and for a system comment alike.
+
+They can only read and answer by mail, which is set per department:
+
+| Column | Effect |
+|---|---|
+| `mail_from_address`, `mail_from_name` | Sender of every mail to a guest |
+| `reply_text_in_mail` | A staff reply is mailed with its text. Off by default, and never applies to a requester with an account |
+| `accepts_guest_mail` | Says that mail to this department opens guest tickets. For your mail processing to read |
+| `daily_guest_limit` | Tickets one address may open a day, checked with `app(GuestLimit::class)->reached($department, $email)` |
+| `mail_confirmation` | `app(ConfirmationMailer::class)->sendFor($ticket)` confirms a new ticket, once. Call it yourself after checking the sender; no event does |
+| `confirmation_once_a_day` | At most one confirmation a day per address |
+
+Every mail to a guest gets a random `Message-ID` and is recorded under it in `help_desk_outbound_emails` before it is sent. `ThreadResolver::resolveAnswer($parsedEmail, $fromAddress)` finds the ticket an answer belongs to: `exact` when it names one of those mails and comes from the address that mail went to, otherwise at most a suggested `ticket`.
+
+Replace the words through the translations, or with your own classes in `help-desk.notifications.guest`.
 
 ## Artisan Commands
 

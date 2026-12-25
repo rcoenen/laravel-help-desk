@@ -102,6 +102,12 @@ it('lists only the caller application and the acting user', function () {
         ->assertJsonPath('data.0.uuid', $mine->uuid);
 });
 
+it('lists no guest tickets to a caller that names no actor', function () {
+    Ticket::factory()->fromGuest('guest@example.com')->create(['app_key' => 'app-a']);
+
+    callApi('GET', '/help-desk/api/tickets')->assertJsonCount(0, 'data');
+});
+
 it('returns 404 for a ticket belonging to another application', function () {
     $theirs = apiTicket(ADA, 'app-b');
 
