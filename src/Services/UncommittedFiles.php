@@ -64,13 +64,23 @@ class UncommittedFiles
 
     public function rolledBack(TransactionRolledBack $event): void
     {
-        foreach ($this->take($event->connectionName, $event->connection->transactionLevel()) as $file) {
+        $level = $event->connection->transactionLevel();
+
+        foreach ($this->take($event->connectionName, $level) as $file) {
+            $left = 1;
+
             // Nothing may be thrown here: it would hide why it rolled back.
             try {
-                $this->eraser->work($this->eraser->schedule([$file], 'Rolled back'));
+                $left = $this->eraser->work($this->eraser->schedule([$file], 'Rolled back'));
             } catch (Throwable $e) {
                 report($e);
                 rescue(fn () => Storage::disk($file['disk'])->delete($file['path']));
+            }
+
+            // Its place on the list rolls back too when the transaction around
+            // this one does, so that one has to list it again.
+            if ($left > 0 && $level > 0) {
+                $this->files[] = ['level' => $level] + $file;
             }
         }
     }
