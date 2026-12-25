@@ -52,6 +52,10 @@ class InboundEmailFetcher
             $this->waiting($inboundEmail)->where('status', '!=', 'locked')->update(['status' => 'failed']);
             $this->waiting($inboundEmail)->update(['error_message' => $e->getMessage()]);
 
+            if ($inboundEmail->fresh()?->isErased()) {
+                $this->attachmentService->deleteUnusedInbound($inboundEmail);
+            }
+
             return;
         }
 
@@ -67,7 +71,7 @@ class InboundEmailFetcher
             event(new InboundEmailReceived($inboundEmail));
         } elseif ($inboundEmail->isErased()) {
             // Erased while its files were on their way.
-            $this->attachmentService->deleteUnusedInbound(new InboundEmail(['attachments' => $content['attachments']]));
+            $this->attachmentService->deleteUnusedInbound($inboundEmail);
         }
     }
 
@@ -102,7 +106,7 @@ class InboundEmailFetcher
             'html_body' => $content['html_body'],
             'headers' => $content['headers'],
             'authentication' => $content['authentication'],
-            'attachments' => $content['has_attachments'] ? $this->attachments($inboundEmail, $apiKey) : [],
+            'attachments' => $this->attachments($inboundEmail, $apiKey, $content['attachment_count']),
         ];
 
         $named = (new InboundEmail($fields))->namedAddresses();
@@ -114,15 +118,29 @@ class InboundEmailFetcher
 
     /**
      * Downloads every attachment, also one that is refused: its content is
-     * part of what tells two emails apart.
+     * part of what tells two emails apart. Fewer than the provider announced is
+     * a failure, or the email would pass for complete without its files.
      *
+     * @param  int|null  $count  as the content says, null when it does not
      * @return list<array<string, mixed>>
      */
-    protected function attachments(InboundEmail $inboundEmail, string $apiKey): array
+    protected function attachments(InboundEmail $inboundEmail, string $apiKey, ?int $count): array
     {
+        $expected = max((int) $inboundEmail->expected_attachments, (int) $count);
+
+        if ($expected === 0 && $count === 0) {
+            return [];
+        }
+
+        $items = $this->resendDriver->fetchAttachments((string) $inboundEmail->provider_id, $apiKey);
+
+        if (count($items) < $expected) {
+            throw EmailProcessingException::parsingFailed(count($items)." of {$expected} attachments are available.");
+        }
+
         $attachments = [];
 
-        foreach ($this->resendDriver->fetchAttachments((string) $inboundEmail->provider_id, $apiKey) as $index => $item) {
+        foreach ($items as $index => $item) {
             $file = tempnam(sys_get_temp_dir(), 'help-desk-');
 
             if ($file === false) {

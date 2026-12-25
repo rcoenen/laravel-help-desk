@@ -19,6 +19,7 @@ class InboundRecoveryService
     public function __construct(
         protected ResendDriver $resendDriver,
         protected InboundEmailService $inboundEmailService,
+        protected InboundFollowUp $followUp,
     ) {}
 
     /**
@@ -57,7 +58,8 @@ class InboundRecoveryService
 
     /**
      * Try again what is pending, failed or locked and due, the highest channel
-     * first, and give up on what was tried often enough.
+     * first, and give up on what was tried often enough. The same goes for what
+     * was left undone after an email was processed.
      *
      * @return int how many were tried again
      */
@@ -79,7 +81,40 @@ class InboundRecoveryService
                 fn (InboundEmail $a, InboundEmail $b): int => $a->id <=> $b->id,
             ]);
 
-        return $rows->filter(fn (InboundEmail $row): bool => $this->retry($row))->count();
+        return $rows->filter(fn (InboundEmail $row): bool => $this->retry($row))->count() + $this->retryFollowUps();
+    }
+
+    protected function retryFollowUps(): int
+    {
+        $unfinished = fn (): Builder => InboundEmail::processed()->whereNotNull('follow_up')->whereNull('gave_up_at');
+        $retried = 0;
+
+        foreach ($unfinished()->where('next_attempt_at', '<=', now())->orderBy('id')->get() as $row) {
+            $givesUp = $row->attempts >= (int) config('help-desk.email.inbound.recovery.max_attempts', 24);
+
+            // On the old values, so two checks at once do not both retry it.
+            $claimed = $unfinished()->whereKey($row->id)->where('attempts', $row->attempts)->update($givesUp
+                ? ['gave_up_at' => now()]
+                : [
+                    'attempts' => $row->attempts + 1,
+                    'next_attempt_at' => $this->inboundEmailService->nextAttemptAt($row->attempts + 1),
+                ]);
+
+            if ($claimed === 0) {
+                continue;
+            }
+
+            if ($givesUp) {
+                event(new InboundEmailFailed($row->refresh()));
+
+                continue;
+            }
+
+            $this->followUp->run($row);
+            $retried++;
+        }
+
+        return $retried;
     }
 
     public function markCompleted(): void

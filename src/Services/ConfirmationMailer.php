@@ -11,6 +11,9 @@ use JeffersonGoncalves\HelpDesk\Notifications\GuestTicketConfirmationNotificatio
 
 class ConfirmationMailer
 {
+    /** How long a confirmation that was recorded may take to be handed over. */
+    protected const HANDOVER_MINUTES = 5;
+
     /**
      * Confirms a new guest ticket by mail, when its department has
      * `mail_confirmation`. At most once per ticket, and with
@@ -28,9 +31,9 @@ class ConfirmationMailer
             return false;
         }
 
-        $messageId = $this->claim($ticket);
+        $confirmation = $this->claim($ticket);
 
-        if ($messageId === null) {
+        if ($confirmation === null) {
             return false;
         }
 
@@ -38,18 +41,36 @@ class ConfirmationMailer
 
         /** @var GuestTicketConfirmationNotification $notification */
         $notification = new $class($ticket);
-        $notification->messageId = $messageId;
+        $notification->messageId = $confirmation->message_id;
 
         $ticket->notifyRequester($notification);
+        $confirmation->update(['dispatched_at' => now()]);
 
         return true;
     }
 
     /**
-     * Records the mail before it is queued, under a lock on the department, so
-     * two workers cannot both conclude that none was sent yet.
+     * Whether a confirmation was recorded but never handed over, or is being
+     * handed over right now. Calling sendFor() again finishes it.
      */
-    protected function claim(Ticket $ticket): ?string
+    public function isUnfinished(Ticket $ticket): bool
+    {
+        return (bool) $ticket->department()->value('mail_confirmation')
+            && $this->confirmations()->where('ticket_id', $ticket->id)->whereNull('dispatched_at')->exists();
+    }
+
+    /** @return Builder<OutboundEmail> */
+    protected function confirmations(): Builder
+    {
+        return OutboundEmail::query()->where('kind', OutboundEmail::KIND_CONFIRMATION);
+    }
+
+    /**
+     * Records the mail before it is queued, under a lock on the department, so
+     * two workers cannot both conclude that none was sent yet. One that was
+     * recorded but not handed over is taken up again, under its own Message-ID.
+     */
+    protected function claim(Ticket $ticket): ?OutboundEmail
     {
         $class = config('help-desk.notifications.guest.confirmation') ?? GuestTicketConfirmationNotification::class;
 
@@ -59,22 +80,28 @@ class ConfirmationMailer
             );
         }
 
-        return $ticket->getConnection()->transaction(function () use ($ticket): ?string {
+        return $ticket->getConnection()->transaction(function () use ($ticket): ?OutboundEmail {
             $department = Department::query()->lockForUpdate()->find($ticket->department_id);
 
             if (! $department instanceof Department || ! $department->mail_confirmation) {
                 return null;
             }
 
-            $confirmations = fn (): Builder => OutboundEmail::query()->where('kind', OutboundEmail::KIND_CONFIRMATION);
+            $earlier = $this->confirmations()->where('ticket_id', $ticket->id)->first();
 
-            if ($confirmations()->where('ticket_id', $ticket->id)->exists()) {
-                return null;
+            if ($earlier) {
+                if ($earlier->dispatched_at !== null || $earlier->updated_at?->gt(now()->subMinutes(self::HANDOVER_MINUTES))) {
+                    return null;
+                }
+
+                $earlier->touch();
+
+                return $earlier;
             }
 
             $email = mb_strtolower((string) $ticket->requesterEmail());
 
-            if ($department->confirmation_once_a_day && $confirmations()
+            if ($department->confirmation_once_a_day && $this->confirmations()
                 ->where('to_address', $email)
                 ->where('created_at', '>=', now()->startOfDay())
                 ->whereIn('ticket_id', Ticket::withTrashed()->where('department_id', $department->id)->select('id'))
@@ -89,7 +116,7 @@ class ConfirmationMailer
                 ),
                 'to_address' => $email,
                 'kind' => OutboundEmail::KIND_CONFIRMATION,
-            ])->message_id;
+            ]);
         });
     }
 }

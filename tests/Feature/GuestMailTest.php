@@ -5,6 +5,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use JeffersonGoncalves\HelpDesk\Enums\CommentType;
 use JeffersonGoncalves\HelpDesk\Enums\TicketStatus;
+use JeffersonGoncalves\HelpDesk\Events\InboundEmailProcessed;
 use JeffersonGoncalves\HelpDesk\Events\InboundEmailReceived;
 use JeffersonGoncalves\HelpDesk\Exceptions\TicketNotFoundException;
 use JeffersonGoncalves\HelpDesk\Exceptions\UnauthorizedOperatorException;
@@ -17,6 +18,7 @@ use JeffersonGoncalves\HelpDesk\Models\Ticket;
 use JeffersonGoncalves\HelpDesk\Services\CommentService;
 use JeffersonGoncalves\HelpDesk\Services\GuestLimit;
 use JeffersonGoncalves\HelpDesk\Services\InboundEmailService;
+use JeffersonGoncalves\HelpDesk\Services\InboundRecoveryService;
 use JeffersonGoncalves\HelpDesk\Services\TicketEraser;
 use JeffersonGoncalves\HelpDesk\Services\TicketService;
 use JeffersonGoncalves\HelpDesk\Tests\TestUser;
@@ -175,5 +177,31 @@ it('does not erase a ticket that was restored in the meantime', function () {
     $ticket = guestMail()->ticket;
 
     expect(app(TicketEraser::class)->erase($ticket, onlyIfDeleted: true))->toBeFalse()
+        ->and(Ticket::count())->toBe(1);
+});
+
+it('finishes the event and the confirmation that failed after the ticket was saved', function () {
+    $broken = true;
+    $handled = 0;
+    Event::listen(InboundEmailProcessed::class, function () use (&$broken, &$handled) {
+        $broken ? throw new RuntimeException('Listener failed.') : $handled++;
+    });
+    OutboundEmail::updating(function () use (&$broken) {
+        $broken && throw new RuntimeException('Stopped before it was handed over.');
+    });
+
+    $row = guestMail();
+
+    expect($row->status)->toBe('processed')
+        ->and($row->follow_up)->toBe(['processed', 'confirmation']);
+
+    $broken = false;
+    $this->travel(1)->hours();
+    app(InboundRecoveryService::class)->retryWaiting();
+    app(InboundRecoveryService::class)->retryWaiting();
+
+    expect($row->fresh())->follow_up->toBeNull()->error_message->toBeNull()
+        ->and($handled)->toBe(1)
+        ->and(OutboundEmail::sole()->dispatched_at)->not->toBeNull()
         ->and(Ticket::count())->toBe(1);
 });

@@ -26,9 +26,9 @@ use JeffersonGoncalves\HelpDesk\Models\TicketComment;
 use JeffersonGoncalves\HelpDesk\Models\TicketHistory;
 use JeffersonGoncalves\HelpDesk\Services\AttachmentService;
 use JeffersonGoncalves\HelpDesk\Services\CommentService;
-use JeffersonGoncalves\HelpDesk\Services\ConfirmationMailer;
 use JeffersonGoncalves\HelpDesk\Services\GuestLimit;
 use JeffersonGoncalves\HelpDesk\Services\InboundEmailService;
+use JeffersonGoncalves\HelpDesk\Services\InboundFollowUp;
 use JeffersonGoncalves\HelpDesk\Services\InboundMailRegistry;
 use JeffersonGoncalves\HelpDesk\Services\TicketService;
 
@@ -43,7 +43,7 @@ class ProcessInboundEmail implements ShouldQueue
         protected InboundEmailService $inboundEmailService,
         protected ChannelResolver $channelResolver,
         protected GuestLimit $guestLimit,
-        protected ConfirmationMailer $confirmationMailer,
+        protected InboundFollowUp $followUp,
     ) {}
 
     public function handle(InboundEmailReceived $event): void
@@ -55,31 +55,32 @@ class ProcessInboundEmail implements ShouldQueue
         }
 
         try {
-            // The ticket or reply and the mark "processed" are saved together
-            // or not at all, so a retry finds everything or nothing.
-            $followUp = $inboundEmail->getConnection()->transaction(function () use ($inboundEmail): ?object {
+            // The ticket or reply, the mark "processed" and what has to follow
+            // are saved together or not at all, so a retry finds everything or
+            // nothing.
+            $processed = $inboundEmail->getConnection()->transaction(function () use ($inboundEmail): bool {
                 $row = InboundEmail::query()->lockForUpdate()->find($inboundEmail->id);
 
-                return $row && $row->isPending() && ! $row->awaitsContent() ? $this->processEmail($row) : null;
+                $event = $row && $row->isPending() && ! $row->awaitsContent() ? $this->processEmail($row) : null;
+
+                if ($row && $event) {
+                    $this->followUp->save($row, $event instanceof InboundEmailMatchedHigherChannel);
+                }
+
+                return $event !== null;
             });
 
             $inboundEmail->refresh();
 
-            if ($followUp) {
-                event($followUp);
-                $this->confirm($inboundEmail);
-            }
-
-            if ($followUp && ! $followUp instanceof InboundEmailProcessed) {
-                event(new InboundEmailProcessed($inboundEmail));
+            if ($processed) {
+                $this->followUp->run($inboundEmail);
             }
         } catch (\Throwable $e) {
             $failed = InboundEmail::whereKey($inboundEmail->id)
                 ->where('status', 'pending')
                 ->update(['status' => 'failed', 'error_message' => $e->getMessage()]);
 
-            // Saved already: something that listens to it went wrong, and
-            // retrying the email would not help.
+            // Saved already, and what is left of the follow-up is on the row.
             if ($failed === 0) {
                 report($e);
             }
@@ -87,7 +88,7 @@ class ProcessInboundEmail implements ShouldQueue
     }
 
     /**
-     * @return object|null the event to fire once everything is saved
+     * @return object|null the event that follows once everything is saved
      */
     protected function processEmail(InboundEmail $inboundEmail): ?object
     {
@@ -277,20 +278,6 @@ class ProcessInboundEmail implements ShouldQueue
         return $channel !== null
             && $channel->department_id !== $ticket->department_id
             && $channel->priority > (EmailChannel::where('department_id', $ticket->department_id)->max('priority') ?? 0);
-    }
-
-    /**
-     * Confirms a new ticket of a guest by mail, when the department asks for
-     * it. Never to an automatic sender or one that was not verified.
-     */
-    protected function confirm(InboundEmail $inboundEmail): void
-    {
-        $ticket = $inboundEmail->comment_id === null ? $inboundEmail->ticket : null;
-        $facts = $ticket?->metadata['mail'] ?? null;
-
-        if ($ticket?->isFromGuest() && ($facts['sender_verified'] ?? false) && ! ($facts['automatic'] ?? true)) {
-            $this->confirmationMailer->sendFor($ticket);
-        }
     }
 
     protected function finish(InboundEmail $inboundEmail, ?InboundMail $mail, Ticket $ticket, ?Model $requester, ?TicketComment $comment): InboundEmailProcessed

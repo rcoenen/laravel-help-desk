@@ -136,3 +136,28 @@ it('erases nothing when an outer transaction rolls back', function () {
 it('refuses to list the root of a disk', function (string $path) {
     app(FileEraser::class)->schedule([['disk' => 'local', 'path' => $path, 'is_directory' => true]]);
 })->with(['', '/', 'accounts/..'])->throws(InvalidArgumentException::class);
+
+it('leaves the email of someone else that has the same message id', function () {
+    $this->ticket->update(['email_message_id' => '<same@example.com>']);
+    InboundEmail::factory()->processed()->create(['message_id' => '<same@example.com>', 'provider_id' => 'a', 'ticket_id' => $this->ticket->id]);
+    $other = InboundEmail::factory()->create(['message_id' => '<same@example.com>', 'provider' => 'resend', 'provider_id' => 'b']);
+
+    app(TicketEraser::class)->erase($this->ticket);
+
+    expect($other->fresh())->status->toBe('pending')->from_address->not->toBeNull();
+});
+
+it('deletes a stored attachment when the transaction around it rolls back', function () {
+    $kept = attachTo($this->ticket)->file_path;
+
+    try {
+        DB::transaction(function () {
+            attachTo($this->ticket);
+
+            throw new RuntimeException('The next file failed.');
+        });
+    } catch (RuntimeException) {
+    }
+
+    expect(Storage::disk('local')->allFiles())->toBe([$kept]);
+});

@@ -29,6 +29,9 @@ use JeffersonGoncalves\HelpDesk\Mail\AddressList;
  * @property array<string, string|list<string>>|null $headers
  * @property array<string, string>|null $authentication
  * @property list<array{name: string, mime_type: string, size: int, hash: string, disk?: string, path?: string, refused?: string}>|null $attachments
+ * @property int|null $expected_attachments How many the provider announced.
+ * @property list<string>|null $follow_up What still has to happen after processing. See InboundFollowUp.
+ * @property string|null $arrived_at_hash Set on an erased row only.
  * @property string|null $subject
  * @property string|null $text_body
  * @property string|null $html_body
@@ -76,6 +79,9 @@ class InboundEmail extends Model
         'headers',
         'authentication',
         'attachments',
+        'expected_attachments',
+        'follow_up',
+        'arrived_at_hash',
         'subject',
         'text_body',
         'html_body',
@@ -106,6 +112,8 @@ class InboundEmail extends Model
         'headers' => 'array',
         'authentication' => 'array',
         'attachments' => 'array',
+        'expected_attachments' => 'integer',
+        'follow_up' => 'array',
         'attempts' => 'integer',
         'processed_at' => 'datetime',
         'received_at' => 'datetime',
@@ -265,6 +273,21 @@ class InboundEmail extends Model
         sort($addresses);
 
         return $addresses;
+    }
+
+    /**
+     * The same as a hash, which outlives erasing: it tells a copy of an erased
+     * email at another address from the same text sent again. Null when unknown.
+     */
+    public function arrivedAtHash(): ?string
+    {
+        if ($this->isErased()) {
+            return $this->arrived_at_hash;
+        }
+
+        $addresses = $this->arrivedAt();
+
+        return $addresses === [] ? null : hash('sha256', implode(',', $addresses));
     }
 
     /**

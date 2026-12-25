@@ -10,7 +10,7 @@ class CleanInboundEmailsCommand extends Command
     protected $signature = 'help-desk:clean-emails
                             {--days= : Number of days to retain (default from config)}';
 
-    protected $description = 'Clean old processed inbound emails';
+    protected $description = 'Clean old inbound emails and the files no ticket uses';
 
     public function __construct(
         protected InboundEmailService $inboundEmailService,

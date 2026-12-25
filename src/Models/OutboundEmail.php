@@ -17,6 +17,7 @@ use JeffersonGoncalves\HelpDesk\Concerns\UsesHelpDeskConnection;
  * @property string $message_id With the angle brackets, as in the header.
  * @property string $to_address In lower case.
  * @property string $kind
+ * @property Carbon|null $dispatched_at When a confirmation was handed over; not kept for other kinds.
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read Ticket|null $ticket
@@ -46,6 +47,11 @@ class OutboundEmail extends Model
         'message_id',
         'to_address',
         'kind',
+        'dispatched_at',
+    ];
+
+    protected $casts = [
+        'dispatched_at' => 'datetime',
     ];
 
     /** @return BelongsTo<Ticket, $this> */

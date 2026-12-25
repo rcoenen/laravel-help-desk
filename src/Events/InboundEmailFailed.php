@@ -8,8 +8,8 @@ use Illuminate\Queue\SerializesModels;
 use JeffersonGoncalves\HelpDesk\Models\InboundEmail;
 
 /**
- * An email was tried as often as allowed and is still not processed. Nothing
- * tries it again.
+ * An email was tried as often as allowed and is still not processed, or is
+ * processed but with something left in its follow_up. Nothing tries it again.
  */
 class InboundEmailFailed
 {
