@@ -1,0 +1,51 @@
+{
+    "object": "email",
+    "id": "0fd7185b-9a48-4ac3-a10f-c8d6ef144f57",
+    "to": [
+        "privacy@abc123.resend.app"
+    ],
+    "from": "jane@example.com",
+    "created_at": "2026-12-25T13:10:33.507Z",
+    "subject": "Test 2: two addresses and a file",
+    "message_id": "<nh-78728a77-1ecf-4dde-9a36-777ebe675dc2@google.com>",
+    "bcc": [],
+    "cc": [
+        "privacy@abc123.resend.app"
+    ],
+    "reply_to": [],
+    "html": "<html><body><div dir=\"auto\">This mail names both addresses and has an attachment.</div></body></html>\n",
+    "html_format": "data_uri",
+    "text": "This mail names both addresses and has an attachment.\n",
+    "headers": {
+        "return-path": "jane@example.com",
+        "received-spf": "pass (receive.forge.rmta.net: domain of example.com designates 209.85.208.182 as permitted sender) client-ip=209.85.208.182; envelope-from=jane@example.com; helo=mail-lj1-f182.google.com;",
+        "authentication-results": "receive.forge.rmta.net; spf=pass smtp.mailfrom=jane@example.com; dkim=pass header.d=example.com header.i=@example.com; dmarc=pass header.from=example.com",
+        "received": "[\"from mail-lj1-f182.google.com (209.85.208.182) by receive.forge.rmta.net (KumoMTA 10.1.1.238)  with ESMTPS (TLSv1_3:TLS13_AES_128_GCM_SHA256)  id 90bae7de006411f29e260affec096ac7 for <privacy@abc123.resend.app>; Fri, 25 Dec 2026 13:10:32 +0000\", \"by mail-lj1-f182.google.com with SMTP id 38308e7fff4ca-3c50f9a4c51so7950261fa.0 for <privacy@abc123.resend.app>; Fri, 25 Dec 2026 05:10:32 -0800 (PST)\"]",
+        "mime-version": "1.0",
+        "from": "\"Jane Doe\" <jane@example.com>",
+        "date": "\"2026-12-25T13:10:28.000Z\"",
+        "message-id": "<nh-78728a77-1ecf-4dde-9a36-777ebe675dc2@google.com>",
+        "subject": "Test 2: two addresses and a file",
+        "to": "support@abc123.resend.app",
+        "cc": "privacy@abc123.resend.app",
+        "content-type": "multipart/mixed"
+    },
+    "received_for": [
+        "privacy@abc123.resend.app"
+    ],
+    "authentication": {
+        "spf": "pass",
+        "dkim": "pass",
+        "dmarc": "pass"
+    },
+    "attachments": [
+        {
+            "id": "8a919827-10ae-44c2-a6fe-fe51acbf1f27",
+            "filename": "test.txt",
+            "content_type": "text/plain",
+            "content_id": null,
+            "content_disposition": "attachment",
+            "size": 17
+        }
+    ]
+}

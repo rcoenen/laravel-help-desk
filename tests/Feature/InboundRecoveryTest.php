@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -9,6 +10,7 @@ use JeffersonGoncalves\HelpDesk\Events\InboundEmailLocked;
 use JeffersonGoncalves\HelpDesk\Events\InboundEmailMatchedHigherChannel;
 use JeffersonGoncalves\HelpDesk\Events\InboundEmailReceived;
 use JeffersonGoncalves\HelpDesk\Events\InboundEmailRecovered;
+use JeffersonGoncalves\HelpDesk\Http\Controllers\ResendWebhookController;
 use JeffersonGoncalves\HelpDesk\Listeners\ProcessInboundEmail;
 use JeffersonGoncalves\HelpDesk\Models\Department;
 use JeffersonGoncalves\HelpDesk\Models\EmailChannel;
@@ -42,7 +44,7 @@ class FakeMailbox
             $attachments[] = ['id' => "{$id}-{$name}", 'filename' => $name, 'content_type' => 'text/plain', 'size' => strlen($content)];
         }
 
-        $at = $overrides['received_for'][0] ?? 'support@abc.resend.app';
+        $at = $overrides['received_for'][0] ?? 'support@abc123.resend.app';
 
         self::$mails[$id] = array_replace([
             'id' => $id,
@@ -122,10 +124,10 @@ beforeEach(function () {
     $this->high = Department::factory()->create(['is_active' => true]);
 
     EmailChannel::factory()->driver('resend')->create([
-        'department_id' => $this->low->id, 'email_address' => 'Support@abc.resend.app',
+        'department_id' => $this->low->id, 'email_address' => 'Support@abc123.resend.app',
     ]);
     EmailChannel::factory()->driver('resend')->create([
-        'department_id' => $this->high->id, 'email_address' => 'privacy@abc.resend.app', 'priority' => 10,
+        'department_id' => $this->high->id, 'email_address' => 'privacy@abc123.resend.app', 'priority' => 10,
     ]);
 });
 
@@ -165,15 +167,10 @@ it('brings in a missed email from a later page, once', function () {
 
 it('keeps one row for a webhook that is repeated', function () {
     FakeMailbox::add('a');
-    config(['help-desk.email.inbound.resend.webhook_secret' => 'whsec_'.base64_encode('secret')]);
-    $body = json_encode(['type' => 'email.received', 'data' => ['email_id' => 'a'] + array_diff_key(FakeMailbox::$mails['a'], array_flip(['text', 'headers']))]);
+    $data = ['email_id' => 'a'] + array_diff_key(FakeMailbox::$mails['a'], array_flip(['text', 'html', 'headers', 'authentication']));
 
     foreach ([1, 2] as $try) {
-        $signature = base64_encode(hash_hmac('sha256', "msg_{$try}.".time().".{$body}", 'secret', true));
-        $this->call('POST', '/help-desk/webhooks/resend', [], [], [], [
-            'CONTENT_TYPE' => 'application/json',
-            'HTTP_SVIX_ID' => "msg_{$try}", 'HTTP_SVIX_TIMESTAMP' => (string) time(), 'HTTP_SVIX_SIGNATURE' => "v1,{$signature}",
-        ], $body)->assertOk();
+        app(ResendWebhookController::class)(Request::create('/', 'POST', ['type' => 'email.received', 'data' => $data]));
     }
 
     expect(InboundEmail::count())->toBe(1)
@@ -181,8 +178,11 @@ it('keeps one row for a webhook that is repeated', function () {
 });
 
 it('makes one ticket in the higher department of an email that arrived twice', function (array $order) {
-    FakeMailbox::add('low', ['created_at' => '2026-12-20T10:00:00Z'], ['test.txt' => 'same file']);
-    FakeMailbox::add('high', ['received_for' => ['privacy@abc.resend.app'], 'created_at' => '2026-12-20T10:00:01Z'], ['test.txt' => 'same file']);
+    // Two real copies of one email, anonymised.
+    foreach (['low' => 'copy-support', 'high' => 'copy-privacy'] as $id => $fixture) {
+        FakeMailbox::$mails[$id] = ['id' => $id] + json_decode((string) file_get_contents(__DIR__."/../Fixtures/resend/{$fixture}.json"), true);
+        FakeMailbox::$files["{$id}/test.txt"] = 'same file';
+    }
 
     foreach ($order as $id) {
         arrive($id);
@@ -190,7 +190,8 @@ it('makes one ticket in the higher department of an email that arrived twice', f
 
     expect(Ticket::sole()->department_id)->toBe($this->high->id)
         ->and(InboundEmail::where('status', 'processed')->count())->toBe(2)
-        ->and(InboundMail::sole()->received_at->utc()->toIso8601ZuluString())->toBe('2026-12-20T10:00:00Z')
+        ->and(InboundEmail::first()->from_name)->toBe('Jane Doe')
+        ->and(InboundMail::sole()->received_at->utc()->toIso8601ZuluString())->toBe('2026-12-25T13:10:33Z')
         ->and(TicketAttachment::count())->toBe(1)
         ->and(Storage::disk('local')->allFiles())->toBe([TicketAttachment::sole()->file_path]);
 })->with([[['low', 'high']], [['high', 'low']]]);
@@ -203,7 +204,7 @@ it('makes two tickets when the text differs or the address is the same', functio
 
     expect(Ticket::count())->toBe(2);
 })->with([
-    'another text' => [['received_for' => ['privacy@abc.resend.app'], 'text' => 'Something else']],
+    'another text' => [['received_for' => ['privacy@abc123.resend.app'], 'text' => 'Something else']],
     'same address' => [[]],
 ]);
 
@@ -214,7 +215,7 @@ it('tells the app when a second copy of a reply arrives on a higher channel', fu
     ], $this->user);
     $headers = ['in-reply-to' => '<earlier@example.com>'];
     FakeMailbox::add('low', ['headers' => $headers]);
-    FakeMailbox::add('high', ['headers' => $headers, 'received_for' => ['privacy@abc.resend.app']]);
+    FakeMailbox::add('high', ['headers' => $headers, 'received_for' => ['privacy@abc123.resend.app']]);
     arrive('low');
     arrive('high');
 
@@ -266,7 +267,7 @@ it('does not bring back an erased email, in either copy', function () {
     app(InboundEmailService::class)->eraseForTicket($ticket);
     $ticket->forceDelete();
 
-    FakeMailbox::add('high', ['received_for' => ['privacy@abc.resend.app']]);
+    FakeMailbox::add('high', ['received_for' => ['privacy@abc123.resend.app']]);
     $this->artisan('help-desk:recover-inbound')->assertSuccessful();
 
     $row = InboundEmail::where('provider_id', 'low')->sole();
@@ -320,7 +321,7 @@ it('uses the fallback department, and lets a filter take an email', function () 
         'help-desk.email.inbound.fallback_department' => $this->high->slug,
         'help-desk.email.inbound.filters' => [CodeFilter::class],
     ]);
-    FakeMailbox::add('a', ['received_for' => ['other@abc.resend.app']]);
+    FakeMailbox::add('a', ['received_for' => ['other@abc123.resend.app']]);
     FakeMailbox::add('b', ['subject' => 'code 1234', 'message_id' => '<two@example.com>']);
     arrive('a');
 

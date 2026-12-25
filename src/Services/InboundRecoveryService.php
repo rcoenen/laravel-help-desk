@@ -5,7 +5,6 @@ namespace JeffersonGoncalves\HelpDesk\Services;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\LazyCollection;
 use JeffersonGoncalves\HelpDesk\Events\InboundEmailFailed;
 use JeffersonGoncalves\HelpDesk\Events\InboundEmailReceived;
 use JeffersonGoncalves\HelpDesk\Jobs\FetchInboundEmail;
@@ -38,21 +37,20 @@ class InboundRecoveryService
         $apiKey = (string) config('help-desk.email.inbound.resend.api_key');
         $missing = 0;
 
-        LazyCollection::make(fn () => $this->resendDriver->listReceived($apiKey, $since))
-            ->filter(fn (array $parsed): bool => filled($parsed['email_id'])
-                && Carbon::parse($parsed['received_at'] ?? $since)->betweenIncluded($since, $until))
-            ->chunk(100)
-            ->each(function (LazyCollection $parsedEmails) use (&$missing): void {
-                $parsedEmails = $parsedEmails->collect();
-                $known = InboundEmail::whereIn('provider_id', $parsedEmails->pluck('email_id'))->pluck('provider_id')->flip();
+        // A row is never older than the email in it, so this covers the list.
+        $known = InboundEmail::where('created_at', '>=', $since)->whereNotNull('provider_id')->pluck('provider_id')->flip();
 
-                foreach ($parsedEmails as $parsed) {
-                    if (! $known->has($parsed['email_id'])
-                        && $this->inboundEmailService->recordArrival('resend', $parsed, recovered: true)->wasRecentlyCreated) {
-                        $missing++;
-                    }
-                }
-            });
+        foreach ($this->resendDriver->listReceived($apiKey, $since) as $parsed) {
+            if (blank($parsed['email_id'])
+                || $known->has($parsed['email_id'])
+                || ! Carbon::parse($parsed['received_at'] ?? $since)->betweenIncluded($since, $until)) {
+                continue;
+            }
+
+            if ($this->inboundEmailService->recordArrival('resend', $parsed, recovered: true)->wasRecentlyCreated) {
+                $missing++;
+            }
+        }
 
         return $missing;
     }
