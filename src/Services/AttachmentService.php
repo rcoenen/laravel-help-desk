@@ -3,6 +3,7 @@
 namespace JeffersonGoncalves\HelpDesk\Services;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\File;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -10,9 +11,11 @@ use JeffersonGoncalves\HelpDesk\Contracts\AttachmentRepository;
 use JeffersonGoncalves\HelpDesk\Events\AttachmentAdded;
 use JeffersonGoncalves\HelpDesk\Events\AttachmentRemoved;
 use JeffersonGoncalves\HelpDesk\Exceptions\TicketNotFoundException;
+use JeffersonGoncalves\HelpDesk\Models\InboundEmail;
 use JeffersonGoncalves\HelpDesk\Models\Ticket;
 use JeffersonGoncalves\HelpDesk\Models\TicketAttachment;
 use JeffersonGoncalves\HelpDesk\Models\TicketComment;
+use RuntimeException;
 
 class AttachmentService implements AttachmentRepository
 {
@@ -71,6 +74,67 @@ class AttachmentService implements AttachmentRepository
         event(new AttachmentAdded($ticket, $attachment));
 
         return $attachment;
+    }
+
+    /**
+     * Keep a file of an email that has no ticket yet. The place follows from
+     * the email and the position, so fetching it again overwrites it.
+     *
+     * @return array{disk: string, path: string}
+     */
+    public function putInbound(InboundEmail $inboundEmail, int $index, string $sourcePath, string $extension): array
+    {
+        $disk = config('help-desk.ticket.attachment_disk', 'local');
+        $name = $index.'.'.$extension;
+        $path = Storage::disk($disk)->putFileAs($this->inboundDirectory($inboundEmail), new File($sourcePath), $name);
+
+        if ($path === false) {
+            throw new RuntimeException("Could not store attachment {$name} on disk {$disk}.");
+        }
+
+        return ['disk' => $disk, 'path' => $path];
+    }
+
+    /**
+     * Put a file that is already in place on a ticket, without copying it.
+     */
+    public function attachStored(Ticket $ticket, string $disk, string $path, string $fileName, string $mimeType, int $fileSize, ?Model $uploadedBy = null, ?TicketComment $comment = null): TicketAttachment
+    {
+        $attachment = TicketAttachment::create([
+            'ticket_id' => $ticket->id,
+            'comment_id' => $comment?->id,
+            'uploaded_by_type' => $uploadedBy?->getMorphClass(),
+            'uploaded_by_id' => $uploadedBy?->getKey(),
+            'file_name' => $fileName,
+            'file_path' => $path,
+            'disk' => $disk,
+            'mime_type' => $mimeType,
+            'file_size' => $fileSize,
+            'metadata' => $uploadedBy ? ['uploader' => TicketAttachment::snapshotOf($uploadedBy)] : null,
+        ]);
+
+        event(new AttachmentAdded($ticket, $attachment));
+
+        return $attachment;
+    }
+
+    /**
+     * Delete the files kept for an email that no ticket uses.
+     */
+    public function deleteUnusedInbound(InboundEmail $inboundEmail): void
+    {
+        foreach ($inboundEmail->attachments ?? [] as $file) {
+            if (isset($file['disk'], $file['path'])
+                && ! TicketAttachment::where('disk', $file['disk'])->where('file_path', $file['path'])->exists()) {
+                Storage::disk($file['disk'])->delete($file['path']);
+            }
+        }
+    }
+
+    protected function inboundDirectory(InboundEmail $inboundEmail): string
+    {
+        return config('help-desk.ticket.attachment_path', 'help-desk/attachments')
+            .'/inbound/'.hash('sha256', (string) ($inboundEmail->provider_id ?? $inboundEmail->id));
     }
 
     public function contents(TicketAttachment $attachment, string $ticketUuid): string

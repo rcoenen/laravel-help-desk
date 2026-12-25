@@ -10,6 +10,9 @@ return [
         'no_user' => 'Nenhum usuário encontrado para o endereço de e-mail :email.',
         'ticket_created' => 'Novo chamado criado a partir do e-mail.',
         'comment_added' => 'Comentário adicionado ao chamado a partir do e-mail.',
+        'attachment_type_refused' => 'O anexo ":name" não foi mantido: este tipo de arquivo não é permitido.',
+        'attachment_size_refused' => 'O anexo ":name" não foi mantido: o arquivo é muito grande.',
+        'no_fallback_department' => 'Nenhum departamento corresponde ao padrão configurado ":slug".',
     ],
 
     'threading' => [

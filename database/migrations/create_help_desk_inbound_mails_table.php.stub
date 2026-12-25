@@ -1,0 +1,31 @@
+<?php
+
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+use JeffersonGoncalves\HelpDesk\Database\HelpDeskMigration;
+
+return new class extends HelpDeskMigration
+{
+    public function up(): void
+    {
+        // One row per email as the sender wrote it. The copies of it that
+        // arrived at different addresses are rows in help_desk_inbound_emails.
+        Schema::create('help_desk_inbound_mails', function (Blueprint $table) {
+            $table->id();
+            $table->string('mail_key', 64)->unique();
+            $table->foreignId('email_channel_id')->nullable()->constrained('help_desk_email_channels')->nullOnDelete();
+            $table->foreignId('ticket_id')->nullable()->constrained('help_desk_tickets')->nullOnDelete();
+            $table->foreignId('comment_id')->nullable()->constrained('help_desk_ticket_comments')->nullOnDelete();
+            $table->boolean('opened_ticket')->default(false);
+            $table->timestamp('received_at')->nullable();
+            $table->timestamp('processed_at')->nullable();
+            $table->timestamp('erased_at')->nullable();
+            $table->timestamps();
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('help_desk_inbound_mails');
+    }
+};

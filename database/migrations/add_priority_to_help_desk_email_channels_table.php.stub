@@ -1,0 +1,23 @@
+<?php
+
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+use JeffersonGoncalves\HelpDesk\Database\HelpDeskMigration;
+
+return new class extends HelpDeskMigration
+{
+    public function up(): void
+    {
+        Schema::table('help_desk_email_channels', function (Blueprint $table) {
+            // An email that names several channels goes to the highest one.
+            $table->integer('priority')->default(0)->after('email_address');
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::table('help_desk_email_channels', function (Blueprint $table) {
+            $table->dropColumn('priority');
+        });
+    }
+};

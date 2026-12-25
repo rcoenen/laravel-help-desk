@@ -1,0 +1,64 @@
+<?php
+
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+use JeffersonGoncalves\HelpDesk\Database\HelpDeskMigration;
+
+return new class extends HelpDeskMigration
+{
+    public function up(): void
+    {
+        Schema::table('help_desk_inbound_emails', function (Blueprint $table) {
+            // One email can arrive at two addresses, and each arrival is a row,
+            // so the Message-ID no longer identifies a row: provider_id does.
+            $table->dropUnique(['message_id']);
+        });
+
+        Schema::table('help_desk_inbound_emails', function (Blueprint $table) {
+            // Nullable because an erased row keeps nothing about a person.
+            $table->string('message_id')->nullable()->change();
+            $table->string('from_address')->nullable()->change();
+            $table->json('to_addresses')->nullable()->change();
+        });
+
+        Schema::table('help_desk_inbound_emails', function (Blueprint $table) {
+            $table->index('message_id');
+            $table->string('provider', 32)->nullable();
+            $table->string('provider_id', 191)->nullable()->unique();
+            $table->foreignId('inbound_mail_id')->nullable()->constrained('help_desk_inbound_mails')->nullOnDelete();
+            $table->string('mail_key', 64)->nullable()->index();
+            $table->json('received_for')->nullable();
+            $table->json('headers')->nullable();
+            $table->json('authentication')->nullable();
+            $table->json('attachments')->nullable();
+            $table->timestamp('received_at')->nullable()->index();
+            $table->timestamp('fetched_at')->nullable();
+            $table->unsignedSmallInteger('attempts')->default(0);
+            $table->timestamp('next_attempt_at')->nullable();
+            $table->timestamp('gave_up_at')->nullable();
+            $table->timestamp('recovered_at')->nullable();
+            $table->timestamp('erased_at')->nullable();
+        });
+    }
+
+    /**
+     * The unique Message-ID and the required columns are not restored: rows
+     * written since may no longer satisfy them.
+     */
+    public function down(): void
+    {
+        Schema::table('help_desk_inbound_emails', function (Blueprint $table) {
+            $table->dropConstrainedForeignId('inbound_mail_id');
+            $table->dropUnique(['provider_id']);
+            $table->dropIndex(['mail_key']);
+            $table->dropIndex(['received_at']);
+        });
+
+        Schema::table('help_desk_inbound_emails', function (Blueprint $table) {
+            $table->dropColumn([
+                'provider', 'provider_id', 'mail_key', 'received_for', 'headers', 'authentication', 'attachments',
+                'received_at', 'fetched_at', 'attempts', 'next_attempt_at', 'gave_up_at', 'recovered_at', 'erased_at',
+            ]);
+        });
+    }
+};

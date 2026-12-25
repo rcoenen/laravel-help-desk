@@ -9,6 +9,9 @@ use JeffersonGoncalves\HelpDesk\Notifications\TicketStatusChangedNotification;
 
 class SendTicketStatusChangedNotification implements ShouldQueue
 {
+    /** Nothing is mailed about a ticket whose transaction is rolled back. */
+    public bool $afterCommit = true;
+
     public function handle(TicketStatusChanged $event): void
     {
         if (! config('help-desk.notifications.notify_on.ticket_status_changed', true)) {

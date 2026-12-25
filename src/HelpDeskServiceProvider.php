@@ -11,6 +11,7 @@ use JeffersonGoncalves\HelpDesk\Commands\CheckSlaBreachesCommand;
 use JeffersonGoncalves\HelpDesk\Commands\CleanInboundEmailsCommand;
 use JeffersonGoncalves\HelpDesk\Commands\CloseStaleTicketsCommand;
 use JeffersonGoncalves\HelpDesk\Commands\PollImapMailboxCommand;
+use JeffersonGoncalves\HelpDesk\Commands\RecoverInboundCommand;
 use JeffersonGoncalves\HelpDesk\Commands\RunAutomationsCommand;
 use JeffersonGoncalves\HelpDesk\Contracts\AttachmentRepository;
 use JeffersonGoncalves\HelpDesk\Contracts\CommentRepository;
@@ -80,6 +81,10 @@ class HelpDeskServiceProvider extends PackageServiceProvider
                 'create_help_desk_kb_articles_table',
                 'change_settings_to_text_in_help_desk_email_channels_table',
                 'add_email_notifications_to_help_desk_department_operator_table',
+                'add_priority_to_help_desk_email_channels_table',
+                'create_help_desk_inbound_mails_table',
+                'add_recovery_to_help_desk_inbound_emails_table',
+                'make_uploader_nullable_in_help_desk_ticket_attachments_table',
             ])
             ->hasTranslations()
             ->hasRoute('webhooks')
@@ -89,6 +94,7 @@ class HelpDeskServiceProvider extends PackageServiceProvider
                 CloseStaleTicketsCommand::class,
                 CheckSlaBreachesCommand::class,
                 RunAutomationsCommand::class,
+                RecoverInboundCommand::class,
             ]);
     }
 

@@ -10,6 +10,9 @@ return [
         'no_user' => 'No user found for email address :email.',
         'ticket_created' => 'New ticket created from email.',
         'comment_added' => 'Comment added to ticket from email.',
+        'attachment_type_refused' => 'Attachment ":name" was not kept: this file type is not allowed.',
+        'attachment_size_refused' => 'Attachment ":name" was not kept: the file is too large.',
+        'no_fallback_department' => 'No department matches the configured fallback ":slug".',
     ],
 
     'threading' => [

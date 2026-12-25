@@ -11,6 +11,9 @@ use JeffersonGoncalves\HelpDesk\Notifications\NewCommentNotification;
 
 class SendCommentAddedNotification implements ShouldQueue
 {
+    /** Nothing is mailed about a ticket whose transaction is rolled back. */
+    public bool $afterCommit = true;
+
     public function handle(CommentAdded $event): void
     {
         if (! config('help-desk.notifications.notify_on.comment_added', true)) {

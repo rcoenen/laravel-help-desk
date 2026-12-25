@@ -214,6 +214,34 @@ return [
                 'webhook_password' => env('HELPDESK_POSTMARK_WEBHOOK_PASSWORD'),
             ],
 
+            /*
+            | The slug of the department that takes an email when none of its
+            | addresses belongs to a channel. Null sends it to the first active
+            | department.
+            */
+            'fallback_department' => env('HELPDESK_INBOUND_FALLBACK_DEPARTMENT'),
+
+            /*
+            | Classes implementing Contracts\InboundEmailFilter. The first one
+            | that handles an email keeps it from becoming a ticket or a reply.
+            */
+            'filters' => [],
+
+            /*
+            | Used by help-desk:recover-inbound, which you schedule yourself.
+            | It asks the provider for the emails of the last "lookback_days"
+            | and brings in the missing ones older than "grace_minutes"; newer
+            | ones are left to the webhook. It also retries what is pending or
+            | failed, "max_attempts" times, with a pause that doubles from
+            | "first_pause_minutes" to at most a day.
+            */
+            'recovery' => [
+                'lookback_days' => 29,
+                'grace_minutes' => 60,
+                'max_attempts' => 24,
+                'first_pause_minutes' => 10,
+            ],
+
             'store_raw_payload' => env('HELPDESK_STORE_RAW_PAYLOAD', false),
             'retention_days' => 30,
         ],

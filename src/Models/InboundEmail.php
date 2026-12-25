@@ -9,17 +9,26 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 use JeffersonGoncalves\HelpDesk\Concerns\UsesHelpDeskConnection;
 use JeffersonGoncalves\HelpDesk\Database\Factories\InboundEmailFactory;
+use JeffersonGoncalves\HelpDesk\Mail\AddressList;
 
 /**
  * @property int $id
  * @property int|null $email_channel_id
- * @property string $message_id
+ * @property string|null $provider
+ * @property string|null $provider_id
+ * @property int|null $inbound_mail_id
+ * @property string|null $mail_key
+ * @property string|null $message_id
  * @property string|null $in_reply_to
  * @property string|null $references
- * @property string $from_address
+ * @property string|null $from_address
  * @property string|null $from_name
- * @property array $to_addresses
+ * @property array|null $to_addresses
  * @property array|null $cc_addresses
+ * @property array|null $received_for
+ * @property array<string, string|list<string>>|null $headers
+ * @property array<string, string>|null $authentication
+ * @property list<array{name: string, mime_type: string, size: int, hash: string, disk?: string, path?: string, refused?: string}>|null $attachments
  * @property string|null $subject
  * @property string|null $text_body
  * @property string|null $html_body
@@ -28,10 +37,18 @@ use JeffersonGoncalves\HelpDesk\Database\Factories\InboundEmailFactory;
  * @property int|null $comment_id
  * @property string $status
  * @property string|null $error_message
+ * @property int $attempts
+ * @property Carbon|null $received_at
+ * @property Carbon|null $fetched_at
+ * @property Carbon|null $next_attempt_at
+ * @property Carbon|null $gave_up_at
+ * @property Carbon|null $recovered_at
+ * @property Carbon|null $erased_at
  * @property Carbon|null $processed_at
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read EmailChannel|null $emailChannel
+ * @property-read InboundMail|null $mail
  * @property-read Ticket|null $ticket
  * @property-read TicketComment|null $comment
  */
@@ -43,6 +60,10 @@ class InboundEmail extends Model
 
     protected $fillable = [
         'email_channel_id',
+        'provider',
+        'provider_id',
+        'inbound_mail_id',
+        'mail_key',
         'message_id',
         'in_reply_to',
         'references',
@@ -50,6 +71,10 @@ class InboundEmail extends Model
         'from_name',
         'to_addresses',
         'cc_addresses',
+        'received_for',
+        'headers',
+        'authentication',
+        'attachments',
         'subject',
         'text_body',
         'html_body',
@@ -59,12 +84,34 @@ class InboundEmail extends Model
         'status',
         'error_message',
         'processed_at',
+        'received_at',
+        'fetched_at',
+        'attempts',
+        'next_attempt_at',
+        'gave_up_at',
+        'recovered_at',
+        'erased_at',
+    ];
+
+    protected $attributes = [
+        'attempts' => 0,
     ];
 
     protected $casts = [
         'to_addresses' => 'array',
         'cc_addresses' => 'array',
+        'received_for' => 'array',
+        'headers' => 'array',
+        'authentication' => 'array',
+        'attachments' => 'array',
+        'attempts' => 'integer',
         'processed_at' => 'datetime',
+        'received_at' => 'datetime',
+        'fetched_at' => 'datetime',
+        'next_attempt_at' => 'datetime',
+        'gave_up_at' => 'datetime',
+        'recovered_at' => 'datetime',
+        'erased_at' => 'datetime',
     ];
 
     protected static function newFactory(): InboundEmailFactory
@@ -76,6 +123,12 @@ class InboundEmail extends Model
     public function emailChannel(): BelongsTo
     {
         return $this->belongsTo(EmailChannel::class, 'email_channel_id');
+    }
+
+    /** @return BelongsTo<InboundMail, $this> */
+    public function mail(): BelongsTo
+    {
+        return $this->belongsTo(InboundMail::class, 'inbound_mail_id');
     }
 
     /** @return BelongsTo<Ticket, $this> */
@@ -114,6 +167,7 @@ class InboundEmail extends Model
             'status' => 'processed',
             'ticket_id' => $ticketId,
             'comment_id' => $commentId,
+            'error_message' => null,
             'processed_at' => now(),
         ]);
     }
@@ -142,5 +196,64 @@ class InboundEmail extends Model
     public function isProcessed(): bool
     {
         return $this->status === 'processed';
+    }
+
+    public function isErased(): bool
+    {
+        return $this->erased_at !== null;
+    }
+
+    /**
+     * Whether only the announcement of this email is here, not yet its text.
+     */
+    public function awaitsContent(): bool
+    {
+        return $this->provider !== null && $this->fetched_at === null;
+    }
+
+    /**
+     * One header by name, whatever its case. A repeated one gives the first.
+     */
+    public function header(string $name): ?string
+    {
+        foreach ($this->headers ?? [] as $key => $value) {
+            if (strcasecmp((string) $key, $name) === 0) {
+                $value = is_array($value) ? ($value[0] ?? null) : $value;
+
+                return is_scalar($value) ? (string) $value : null;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Where this copy was delivered.
+     *
+     * @return list<string>
+     */
+    public function arrivedAt(): array
+    {
+        $addresses = AddressList::parse($this->received_for) ?: AddressList::parse($this->to_addresses);
+        sort($addresses);
+
+        return $addresses;
+    }
+
+    /**
+     * Every address the email names: what the sender wrote and where this copy
+     * was delivered.
+     *
+     * @return list<string>
+     */
+    public function namedAddresses(): array
+    {
+        return AddressList::parse([
+            $this->headers['to'] ?? null,
+            $this->headers['cc'] ?? null,
+            $this->to_addresses,
+            $this->cc_addresses,
+            $this->received_for,
+        ]);
     }
 }
