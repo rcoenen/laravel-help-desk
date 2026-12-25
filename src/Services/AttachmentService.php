@@ -16,10 +16,14 @@ use JeffersonGoncalves\HelpDesk\Models\Ticket;
 use JeffersonGoncalves\HelpDesk\Models\TicketAttachment;
 use JeffersonGoncalves\HelpDesk\Models\TicketComment;
 use RuntimeException;
-use Throwable;
 
 class AttachmentService implements AttachmentRepository
 {
+    public function __construct(
+        protected FileEraser $files,
+        protected UncommittedFiles $uncommitted,
+    ) {}
+
     public function store(Ticket $ticket, UploadedFile $file, Model $uploadedBy, ?TicketComment $comment = null): TicketAttachment
     {
         // Locked before the file is written, so that a ticket being erased does
@@ -36,26 +40,22 @@ class AttachmentService implements AttachmentRepository
                 throw new RuntimeException("Could not store the attachment on disk {$disk}.");
             }
 
-            try {
-                $attachment = TicketAttachment::create([
-                    'ticket_id' => $ticket->id,
-                    'comment_id' => $comment?->id,
-                    'uploaded_by_type' => $uploadedBy->getMorphClass(),
-                    'uploaded_by_id' => $uploadedBy->getKey(),
-                    'file_name' => $file->getClientOriginalName(),
-                    'file_path' => $filePath,
-                    'disk' => $disk,
-                    'mime_type' => $file->getMimeType(),
-                    'file_size' => $file->getSize(),
-                    'metadata' => ['uploader' => TicketAttachment::snapshotOf($uploadedBy)],
-                ]);
+            $this->uncommitted->track($ticket->getConnection(), $disk, $filePath);
 
-                event(new AttachmentAdded($ticket, $attachment));
-            } catch (Throwable $e) {
-                Storage::disk($disk)->delete($filePath);
+            $attachment = TicketAttachment::create([
+                'ticket_id' => $ticket->id,
+                'comment_id' => $comment?->id,
+                'uploaded_by_type' => $uploadedBy->getMorphClass(),
+                'uploaded_by_id' => $uploadedBy->getKey(),
+                'file_name' => $file->getClientOriginalName(),
+                'file_path' => $filePath,
+                'disk' => $disk,
+                'mime_type' => $file->getMimeType(),
+                'file_size' => $file->getSize(),
+                'metadata' => ['uploader' => TicketAttachment::snapshotOf($uploadedBy)],
+            ]);
 
-                throw $e;
-            }
+            event(new AttachmentAdded($ticket, $attachment));
 
             return $attachment;
         });
@@ -80,26 +80,22 @@ class AttachmentService implements AttachmentRepository
                 throw new RuntimeException("Could not store the attachment on disk {$disk}.");
             }
 
-            try {
-                $attachment = TicketAttachment::create([
-                    'ticket_id' => $ticket->id,
-                    'comment_id' => $comment?->id,
-                    'uploaded_by_type' => $uploadedBy->getMorphClass(),
-                    'uploaded_by_id' => $uploadedBy->getKey(),
-                    'file_name' => $fileName,
-                    'file_path' => $destination,
-                    'disk' => $disk,
-                    'mime_type' => $mimeType,
-                    'file_size' => $fileSize,
-                    'metadata' => ['uploader' => TicketAttachment::snapshotOf($uploadedBy)],
-                ]);
+            $this->uncommitted->track($ticket->getConnection(), $disk, $destination);
 
-                event(new AttachmentAdded($ticket, $attachment));
-            } catch (Throwable $e) {
-                Storage::disk($disk)->delete($destination);
+            $attachment = TicketAttachment::create([
+                'ticket_id' => $ticket->id,
+                'comment_id' => $comment?->id,
+                'uploaded_by_type' => $uploadedBy->getMorphClass(),
+                'uploaded_by_id' => $uploadedBy->getKey(),
+                'file_name' => $fileName,
+                'file_path' => $destination,
+                'disk' => $disk,
+                'mime_type' => $mimeType,
+                'file_size' => $fileSize,
+                'metadata' => ['uploader' => TicketAttachment::snapshotOf($uploadedBy)],
+            ]);
 
-                throw $e;
-            }
+            event(new AttachmentAdded($ticket, $attachment));
 
             return $attachment;
         });
@@ -148,16 +144,51 @@ class AttachmentService implements AttachmentRepository
     }
 
     /**
-     * Delete the files kept for an email that no ticket uses.
+     * Delete the files kept for an email that no ticket uses, after the commit
+     * and by the saved list, so one that fails is tried again.
      */
     public function deleteUnusedInbound(InboundEmail $inboundEmail): void
     {
-        foreach ($inboundEmail->attachments ?? [] as $file) {
-            if (isset($file['disk'], $file['path'])
-                && ! TicketAttachment::where('disk', $file['disk'])->where('file_path', $file['path'])->exists()) {
-                Storage::disk($file['disk'])->delete($file['path']);
-            }
+        $directory = $this->inboundDirectory($inboundEmail);
+        $stored = array_values(array_filter(
+            $inboundEmail->attachments ?? [],
+            fn (array $file): bool => isset($file['disk'], $file['path']),
+        ));
+        $isUsed = fn (string $path, string $operator = '='): bool => TicketAttachment::where('file_path', $operator, $path)->exists();
+
+        // By directory, because a fetch that failed halfway never got to save
+        // which files it had stored.
+        $files = $isUsed($directory.'/%', 'like')
+            ? array_filter($stored, fn (array $file): bool => ! $isUsed($file['path']))
+            : array_map(
+                fn (string $disk): array => ['disk' => $disk, 'path' => $directory, 'is_directory' => true],
+                $inboundEmail->provider === null && $stored === [] ? [] : array_values(array_unique(
+                    [...array_column($stored, 'disk'), config('help-desk.ticket.attachment_disk', 'local')]
+                )),
+            );
+
+        if ($files === []) {
+            return;
         }
+
+        $connection = $inboundEmail->getConnection();
+
+        $connection->transaction(function () use ($connection, $files): void {
+            $batch = $this->files->schedule($files, 'Inbound email');
+
+            $connection->afterCommit(fn () => $this->files->work($batch));
+        });
+    }
+
+    /**
+     * The folder of the email an attachment came with, which holds nothing of
+     * another ticket. Null when the attachment did not come with an email.
+     */
+    public function inboundDirectoryOf(TicketAttachment $attachment): ?string
+    {
+        $directory = dirname((string) $attachment->file_path);
+
+        return preg_match('~/inbound/[0-9a-f]{64}$~', $directory) ? $directory : null;
     }
 
     protected function inboundDirectory(InboundEmail $inboundEmail): string

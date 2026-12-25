@@ -101,7 +101,8 @@ class ResendDriver implements EmailDriver
             'to_addresses' => $data['to'] ?? [],
             'cc_addresses' => $data['cc'] ?? [],
             'received_for' => $data['received_for'] ?? [],
-            'has_attachments' => ! empty($data['attachments']),
+            // Null when the answer does not say, which is not the same as none.
+            'attachment_count' => is_array($data['attachments'] ?? null) ? count($data['attachments']) : null,
         ];
     }
 
@@ -180,7 +181,11 @@ class ResendDriver implements EmailDriver
 
         do {
             $page = $this->get($path, $apiKey, array_filter(['limit' => 100, 'after' => $after] + $query));
-            $items = $page['data'] ?? [];
+            $items = $page['data'] ?? null;
+
+            if (! is_array($items)) {
+                throw EmailProcessingException::parsingFailed("The Resend API gave no list for {$path}.");
+            }
 
             yield from array_values($items);
 

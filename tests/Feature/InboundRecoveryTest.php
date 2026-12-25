@@ -16,10 +16,12 @@ use JeffersonGoncalves\HelpDesk\Models\Department;
 use JeffersonGoncalves\HelpDesk\Models\EmailChannel;
 use JeffersonGoncalves\HelpDesk\Models\InboundEmail;
 use JeffersonGoncalves\HelpDesk\Models\InboundMail;
+use JeffersonGoncalves\HelpDesk\Models\PendingFileDeletion;
 use JeffersonGoncalves\HelpDesk\Models\Ticket;
 use JeffersonGoncalves\HelpDesk\Models\TicketAttachment;
 use JeffersonGoncalves\HelpDesk\Services\InboundEmailService;
 use JeffersonGoncalves\HelpDesk\Services\InboundRecoveryService;
+use JeffersonGoncalves\HelpDesk\Services\TicketEraser;
 use JeffersonGoncalves\HelpDesk\Services\TicketService;
 use JeffersonGoncalves\HelpDesk\Tests\TestUser;
 
@@ -131,7 +133,8 @@ beforeEach(function () {
     ]);
 });
 
-function arrive(string $id): InboundEmail
+/** @param list<array<string, mixed>>|null $announced */
+function arrive(string $id, ?array $announced = null): InboundEmail
 {
     $mail = FakeMailbox::$mails[$id];
 
@@ -144,6 +147,7 @@ function arrive(string $id): InboundEmail
         'received_for' => $mail['received_for'],
         'received_at' => $mail['created_at'],
         'subject' => $mail['subject'],
+        'attachments_metadata' => $announced ?? $mail['attachments'],
     ])->fresh();
 }
 
@@ -275,7 +279,7 @@ it('does not bring back an erased email, in either copy', function () {
     expect(Ticket::count())->toBe(0)
         ->and(InboundEmail::pluck('status')->unique()->all())->toBe(['erased'])
         ->and(array_keys(array_filter($row->getAttributes(), fn ($value) => $value !== null)))->toEqualCanonicalizing([
-            'id', 'provider', 'provider_id', 'mail_key', 'inbound_mail_id', 'status', 'attempts', 'erased_at', 'created_at', 'updated_at',
+            'id', 'provider', 'provider_id', 'mail_key', 'inbound_mail_id', 'status', 'attempts', 'arrived_at_hash', 'erased_at', 'created_at', 'updated_at',
         ]);
 });
 
@@ -327,4 +331,78 @@ it('uses the fallback department, and lets a filter take an email', function () 
 
     expect(arrive('b')->status)->toBe('ignored')
         ->and(Ticket::sole()->department_id)->toBe($this->high->id);
+});
+
+it('opens a ticket for an erased email that is sent again to the same address', function () {
+    FakeMailbox::add('a');
+    arrive('a');
+    app(TicketEraser::class)->erase(Ticket::sole());
+
+    FakeMailbox::add('b');
+
+    expect(arrive('b')->status)->toBe('processed')
+        ->and(Ticket::count())->toBe(1);
+});
+
+it('waits for every attachment that was announced', function () {
+    FakeMailbox::add('a', files: ['scan.txt' => 'content']);
+    $attachments = FakeMailbox::$mails['a']['attachments'];
+    FakeMailbox::$mails['a']['attachments'] = [];
+
+    expect(arrive('a', $attachments)->status)->toBe('failed');
+
+    FakeMailbox::$mails['a']['attachments'] = $attachments;
+    $this->travel(1)->hours();
+    $this->artisan('help-desk:recover-inbound')->assertSuccessful();
+
+    expect(InboundEmail::sole()->status)->toBe('processed')
+        ->and(TicketAttachment::sole()->file_name)->toBe('scan.txt');
+});
+
+it('takes an earlier row for an arrival only when it is the same email', function () {
+    $earlier = fn (string $from) => InboundEmail::factory()->processed()->create([
+        'message_id' => '<one@example.com>', 'from_address' => $from, 'subject' => 'Two addresses',
+        'to_addresses' => ['support@abc123.resend.app'], 'created_at' => now()->subHours(2)->addMinute(),
+    ]);
+    $other = $earlier('joe@example.com');
+    FakeMailbox::add('a');
+
+    expect(arrive('a')->is($other))->toBeFalse()
+        ->and(Ticket::count())->toBe(1)
+        ->and($other->fresh()->provider_id)->toBeNull();
+
+    InboundEmail::query()->delete();
+    $same = $earlier('jane@example.com');
+    FakeMailbox::add('b');
+
+    expect(arrive('b')->is($same))->toBeTrue();
+});
+
+it('deletes the files of emails without a ticket at the end of the retention', function () {
+    config(['help-desk.email.inbound.filters' => [CodeFilter::class], 'help-desk.email.inbound.recovery.max_attempts' => 1]);
+    FakeMailbox::add('ignored', ['subject' => 'code 1234'], ['a.txt' => 'content']);
+    FakeMailbox::add('half', ['message_id' => '<two@example.com>'], ['b.txt' => 'content', 'c.txt' => 'content']);
+    unset(FakeMailbox::$files['half/c.txt']);
+
+    expect(arrive('ignored')->status)->toBe('ignored')
+        ->and(arrive('half')->status)->toBe('failed')
+        ->and(Storage::disk('local')->allFiles())->toHaveCount(2);
+
+    foreach ([2, 2, 40] as $days) {
+        $this->travel($days)->days();
+        app(InboundRecoveryService::class)->retryWaiting();
+    }
+
+    // A disk that does not delete must not lose track of the file.
+    $disk = Storage::disk('local');
+    Storage::set('local', Mockery::mock($disk)->makePartial()->shouldReceive('deleteDirectory')->andReturn(false)->getMock());
+    $this->artisan('help-desk:clean-emails')->assertSuccessful();
+
+    expect(InboundEmail::sole()->provider_id)->toBe('half')
+        ->and(PendingFileDeletion::count())->toBe(2);
+
+    Storage::set('local', $disk);
+    $this->artisan('help-desk:erase-files')->assertSuccessful();
+
+    expect($disk->allFiles())->toBe([]);
 });

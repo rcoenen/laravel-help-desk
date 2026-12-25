@@ -31,6 +31,9 @@ return new class extends HelpDeskMigration
             $table->json('headers')->nullable();
             $table->json('authentication')->nullable();
             $table->json('attachments')->nullable();
+            $table->unsignedSmallInteger('expected_attachments')->nullable();
+            $table->json('follow_up')->nullable();
+            $table->string('arrived_at_hash', 64)->nullable();
             $table->timestamp('received_at')->nullable()->index();
             $table->timestamp('fetched_at')->nullable();
             $table->unsignedSmallInteger('attempts')->default(0);
@@ -58,6 +61,7 @@ return new class extends HelpDeskMigration
         Schema::table('help_desk_inbound_emails', function (Blueprint $table) {
             $table->dropColumn([
                 'provider', 'provider_id', 'mail_key', 'received_for', 'headers', 'authentication', 'attachments',
+                'expected_attachments', 'follow_up', 'arrived_at_hash',
                 'received_at', 'fetched_at', 'attempts', 'next_attempt_at', 'gave_up_at', 'recovered_at', 'erased_at', 'released_at',
             ]);
         });

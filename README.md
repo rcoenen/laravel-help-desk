@@ -1308,6 +1308,19 @@ The first run brings in every email of the last 29 days that is not in the datab
 `help-desk.email.inbound.recovery`). `InboundRecoveryService::lastCompletedAt()` tells when it last ran
 to its end.
 
+It also finishes what comes after an email was processed: `InboundEmailProcessed`,
+`InboundEmailMatchedHigherChannel` and the confirmation to a guest. When a listener throws or the worker
+stops, the event is fired again, so let your listeners bear a repeat.
+
+Emails are kept for `help-desk.email.inbound.retention_days`, but only when you schedule the command that
+removes them. It deletes the files of emails that never became a ticket too, and one it cannot delete is left
+to `help-desk:erase-files`:
+
+```php
+$schedule->command('help-desk:clean-emails')->daily();
+$schedule->command('help-desk:erase-files')->hourly();
+```
+
 #### Postmark
 
 ```env
@@ -1394,7 +1407,7 @@ php artisan help-desk:poll-imap
 # Bring in missed emails and retry failed ones
 php artisan help-desk:recover-inbound
 
-# Clean old processed inbound emails
+# Clean old inbound emails and the files no ticket uses
 php artisan help-desk:clean-emails --days=30
 
 # Auto-close stale tickets

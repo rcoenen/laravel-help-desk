@@ -7,6 +7,7 @@ use Illuminate\Support\Carbon;
 use JeffersonGoncalves\HelpDesk\Events\InboundEmailReceived;
 use JeffersonGoncalves\HelpDesk\Events\InboundEmailRecovered;
 use JeffersonGoncalves\HelpDesk\Jobs\FetchInboundEmail;
+use JeffersonGoncalves\HelpDesk\Mail\AddressList;
 use JeffersonGoncalves\HelpDesk\Mail\ChannelResolver;
 use JeffersonGoncalves\HelpDesk\Mail\EmailParser;
 use JeffersonGoncalves\HelpDesk\Models\InboundEmail;
@@ -59,7 +60,7 @@ class InboundEmailService
         $providerId = (string) $parsed['email_id'];
 
         $existing = InboundEmail::where('provider_id', $providerId)->first()
-            ?? $this->adoptEarlierRow($provider, $providerId, $parsed['message_id'] ?? null);
+            ?? $this->adoptEarlierRow($provider, $providerId, $parsed);
 
         if ($existing) {
             return $existing;
@@ -85,10 +86,9 @@ class InboundEmailService
             'from_name' => $this->fit($parsedEmail['from_name']),
             'subject' => $this->fit($parsedEmail['subject']),
             'raw_payload' => config('help-desk.email.inbound.store_raw_payload') ? json_encode($parsed['raw_payload'] ?? null) : null,
+            'expected_attachments' => count($parsed['attachments_metadata'] ?? []),
             'status' => 'pending',
-            'received_at' => isset($parsed['received_at'])
-                ? Carbon::parse($parsed['received_at'])->setTimezone(config('app.timezone'))
-                : now(),
+            'received_at' => $this->receivedAt($parsed) ?? now(),
             'recovered_at' => $recovered ? now() : null,
             'next_attempt_at' => $this->nextAttemptAt(0),
         ]);
@@ -146,8 +146,8 @@ class InboundEmailService
     }
 
     /**
-     * Empty a row down to the provider's id and the hash of the email, so the
-     * check knows it was here and does not bring it back. Files that belong to
+     * Empty a row down to the provider's id and the hashes of the email and of
+     * where it arrived, so the check knows it was here and does not bring it back. Files that belong to
      * a ticket are left to whoever erases the ticket.
      */
     public function erase(InboundEmail $inboundEmail): void
@@ -166,6 +166,7 @@ class InboundEmailService
 
             $row->forceFill([
                 ...$empty,
+                'arrived_at_hash' => $row->arrivedAtHash(),
                 'provider_id' => $row->provider_id ?? ($row->message_id !== null ? $this->idFromMessageId($row->message_id) : null),
                 'status' => 'erased',
                 'erased_at' => now(),
@@ -220,14 +221,49 @@ class InboundEmailService
                 $count++;
             });
 
-        $count += InboundEmail::where('created_at', '<', $before)
+        InboundEmail::where('created_at', '<', $before)
             ->where(fn ($query) => $query->whereNull('provider')->orWhere('created_at', '<', $listed))
             ->whereIn('status', ['processed', 'ignored', 'held', 'erased'])
-            ->delete();
+            ->eachById(function (InboundEmail $row) use (&$count): void {
+                $count += (int) $this->deleteWithFiles($row);
+            });
+
+        // What was stored before the provider was given up on. The row stays,
+        // to be seen.
+        InboundEmail::where('gave_up_at', '<', $before)
+            ->where('status', 'failed')
+            ->whereNull('fetched_at')
+            ->eachById(fn (InboundEmail $row) => $this->attachmentService->deleteUnusedInbound($row));
 
         InboundMail::where('created_at', '<', min($before, $listed))->whereDoesntHave('arrivals')->delete();
 
         return $count;
+    }
+
+    protected function deleteWithFiles(InboundEmail $inboundEmail): bool
+    {
+        return $inboundEmail->getConnection()->transaction(function () use ($inboundEmail): bool {
+            $row = InboundEmail::query()->lockForUpdate()->find($inboundEmail->id);
+
+            // A held email can be released in the meantime.
+            if (! $row || $row->status !== $inboundEmail->status) {
+                return false;
+            }
+
+            if (! $row->isErased()) {
+                $this->attachmentService->deleteUnusedInbound($row);
+            }
+
+            return (bool) $row->delete();
+        });
+    }
+
+    /** @param  array<string, mixed>  $parsed */
+    protected function receivedAt(array $parsed): ?Carbon
+    {
+        return isset($parsed['received_at'])
+            ? Carbon::parse($parsed['received_at'])->setTimezone(config('app.timezone'))
+            : null;
     }
 
     /**
@@ -260,17 +296,52 @@ class InboundEmailService
     }
 
     /**
-     * A row from before provider ids were kept already is this email.
+     * A row from before provider ids were kept already is this email, when that
+     * can be established. A Message-ID alone does not: the sender chooses it.
+     *
+     * @param  array<string, mixed>  $parsed
      */
-    protected function adoptEarlierRow(string $provider, string $providerId, ?string $messageId): ?InboundEmail
+    protected function adoptEarlierRow(string $provider, string $providerId, array $parsed): ?InboundEmail
     {
-        if ($messageId === null) {
+        if (blank($parsed['message_id'] ?? null)) {
             return null;
         }
 
-        $row = InboundEmail::where('message_id', $this->fit($messageId))->whereNull('provider')->first();
+        $row = InboundEmail::where('message_id', $this->fit($parsed['message_id']))
+            ->whereNull('provider')
+            ->where(fn ($query) => $query->whereNull('provider_id')->orWhere('provider_id', 'like', 'message-id:%'))
+            ->get()
+            ->first(fn (InboundEmail $row): bool => $this->isSameArrival($row, $providerId, $parsed));
+
         $row?->update(['provider' => $provider, 'provider_id' => $providerId, 'fetched_at' => $row->created_at]);
 
         return $row;
+    }
+
+    /**
+     * By the provider's id in the payload when that was kept. Otherwise the
+     * sender, the subject and the addressees have to be equal, and the row has
+     * to be written when the provider received the email, not before.
+     *
+     * @param  array<string, mixed>  $parsed
+     */
+    protected function isSameArrival(InboundEmail $row, string $providerId, array $parsed): bool
+    {
+        $payload = json_decode((string) $row->raw_payload, true);
+        $knownId = $payload['data']['email_id'] ?? $payload['email_id'] ?? null;
+
+        if ($knownId !== null) {
+            return $knownId === $providerId;
+        }
+
+        $receivedAt = $this->receivedAt($parsed);
+        $email = $this->emailParser->parse($parsed);
+
+        return $receivedAt !== null
+            && $row->created_at !== null
+            && $row->created_at->betweenIncluded($receivedAt->copy()->subMinutes(5), $receivedAt->copy()->addDay())
+            && mb_strtolower((string) $row->from_address) === mb_strtolower((string) $this->fit($email['from_address']))
+            && (string) $row->subject === (string) $this->fit($email['subject'])
+            && AddressList::parse($row->to_addresses) === AddressList::parse($email['to_addresses']);
     }
 }

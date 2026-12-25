@@ -45,12 +45,11 @@ class InboundMailRegistry
 
     protected function arrivedAtSameAddress(InboundMail $mail, InboundEmail $arrival): bool
     {
-        $address = $arrival->arrivedAt();
+        $address = $arrival->arrivedAtHash();
 
         return $mail->arrivals()
             ->whereKeyNot($arrival->id)
-            ->whereNull('erased_at')
             ->get()
-            ->contains(fn (InboundEmail $other): bool => $address === [] || $other->arrivedAt() === $address);
+            ->contains(fn (InboundEmail $other): bool => $address === null || $other->arrivedAtHash() === $address);
     }
 }

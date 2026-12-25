@@ -2,6 +2,9 @@
 
 namespace JeffersonGoncalves\HelpDesk;
 
+use Illuminate\Database\Events\TransactionBeginning;
+use Illuminate\Database\Events\TransactionCommitted;
+use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Support\Facades\Event;
 use JeffersonGoncalves\HelpDesk\Api\Repositories\ApiAttachmentRepository;
 use JeffersonGoncalves\HelpDesk\Api\Repositories\ApiCommentRepository;
@@ -51,6 +54,7 @@ use JeffersonGoncalves\HelpDesk\Services\KnowledgeBaseService;
 use JeffersonGoncalves\HelpDesk\Services\SlaService;
 use JeffersonGoncalves\HelpDesk\Services\TicketEraser;
 use JeffersonGoncalves\HelpDesk\Services\TicketService;
+use JeffersonGoncalves\HelpDesk\Services\UncommittedFiles;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
 
@@ -144,6 +148,7 @@ class HelpDeskServiceProvider extends PackageServiceProvider
         $this->app->singleton(AutomationService::class);
         $this->app->singleton(KnowledgeBaseService::class);
         $this->app->singleton(FileEraser::class);
+        $this->app->singleton(UncommittedFiles::class);
         $this->app->singleton(TicketEraser::class);
         $this->app->singleton(GuestLimit::class);
         $this->app->singleton(ConfirmationMailer::class);
@@ -195,6 +200,10 @@ class HelpDeskServiceProvider extends PackageServiceProvider
 
     public function packageBooted(): void
     {
+        Event::listen(TransactionBeginning::class, [UncommittedFiles::class, 'began']);
+        Event::listen(TransactionCommitted::class, [UncommittedFiles::class, 'committed']);
+        Event::listen(TransactionRolledBack::class, [UncommittedFiles::class, 'rolledBack']);
+
         if (config('help-desk.register_default_listeners', true)) {
             $this->registerEventListeners();
         }

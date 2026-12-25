@@ -15,6 +15,7 @@ return new class extends HelpDeskMigration
             $table->string('message_id')->unique();
             $table->string('to_address')->index();
             $table->string('kind', 32);
+            $table->timestamp('dispatched_at')->nullable();
             $table->timestamps();
         });
     }

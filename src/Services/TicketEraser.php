@@ -2,9 +2,9 @@
 
 namespace JeffersonGoncalves\HelpDesk\Services;
 
-use Illuminate\Database\Eloquent\Builder;
 use JeffersonGoncalves\HelpDesk\Events\TicketErased;
 use JeffersonGoncalves\HelpDesk\Models\InboundEmail;
+use JeffersonGoncalves\HelpDesk\Models\InboundMail;
 use JeffersonGoncalves\HelpDesk\Models\Ticket;
 use JeffersonGoncalves\HelpDesk\Models\TicketAttachment;
 use RuntimeException;
@@ -14,6 +14,7 @@ class TicketEraser
     public function __construct(
         protected FileEraser $files,
         protected InboundEmailService $inboundEmails,
+        protected AttachmentService $attachments,
     ) {}
 
     /**
@@ -64,7 +65,7 @@ class TicketEraser
 
     /**
      * What the ticket has in storage: every attachment, and then its own
-     * folder, for a file that lost its row.
+     * folder and those of its emails, for a file that lost its row.
      *
      * @return list<array{disk: string, path: string, is_directory: bool}>
      */
@@ -89,7 +90,16 @@ class TicketEraser
                 'is_directory' => true,
             ]);
 
-        return array_values([...$files->all(), ...$folders->all()]);
+        $inbound = $attachments
+            ->map(fn (TicketAttachment $attachment): array => [
+                'disk' => $attachment->disk,
+                'path' => (string) $this->attachments->inboundDirectoryOf($attachment),
+                'is_directory' => true,
+            ])
+            ->where('path', '!=', '')
+            ->unique();
+
+        return array_values([...$files->all(), ...$folders->all(), ...$inbound->all()]);
     }
 
     /**
@@ -101,21 +111,31 @@ class TicketEraser
     {
         $comments = $ticket->comments()->withTrashed();
 
-        InboundEmail::query()
+        $linked = InboundEmail::query()
             ->where('ticket_id', $ticket->getKey())
             ->orWhereIn('comment_id', (clone $comments)->select('id'))
-            // A mail whose processing stopped halfway was never linked, but
-            // the ticket or reply made from it carries its message id.
-            ->orWhere(fn (Builder $query) => $query
-                ->whereNull('ticket_id')
-                ->whereNull('comment_id')
-                ->whereIn('message_id', (clone $comments)
-                    ->whereNotNull('email_message_id')
-                    ->pluck('email_message_id')
-                    ->push($ticket->email_message_id)
-                    ->filter()
-                    ->values()))
-            ->get()
+            // Another copy of the same email, which can still be on hold.
+            ->orWhereIn('inbound_mail_id', InboundMail::query()->where('ticket_id', $ticket->getKey())->select('id'))
+            ->get();
+
+        // Before provider ids were kept, an email whose processing stopped
+        // halfway was never linked, but the ticket or reply made from it carries
+        // its message id. That id was unique then, and is not any more: when a
+        // linked email has it, that is the one and the other is someone else's.
+        $halfway = InboundEmail::query()
+            ->whereNull('provider_id')
+            ->whereNull('ticket_id')
+            ->whereNull('comment_id')
+            ->whereIn('message_id', (clone $comments)
+                ->whereNotNull('email_message_id')
+                ->pluck('email_message_id')
+                ->push($ticket->email_message_id)
+                ->filter()
+                ->diff($linked->pluck('message_id'))
+                ->values())
+            ->get();
+
+        $linked->concat($halfway)
             ->each(fn (InboundEmail $inboundEmail) => $this->inboundEmails->erase($inboundEmail));
     }
 
