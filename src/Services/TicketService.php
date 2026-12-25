@@ -140,31 +140,48 @@ class TicketService implements TicketRepository
     }
 
     /**
-     * Atomically claim an unassigned ticket. Returns false when someone else
-     * already holds it, without firing events or touching history.
+     * Claim an unassigned ticket. Returns false when someone else already
+     * holds it, without firing events or touching history. The row is locked
+     * and saved through the model, so of two that claim it only the first
+     * gets it, and an application's own rules on saving a ticket still run.
      */
     public function take(Ticket $ticket, Model $operator): bool
     {
-        $affected = Ticket::query()
-            ->whereKey($ticket->getKey())
-            ->whereNull('assigned_to_id')
-            ->update([
-                'assigned_to_type' => $operator->getMorphClass(),
-                'assigned_to_id' => $operator->getKey(),
-            ]);
+        $taken = DB::transaction(function () use ($ticket, $operator): bool {
+            $current = Ticket::query()->lockForUpdate()->find($ticket->getKey());
 
-        if ($affected !== 1) {
-            return false;
+            if ($current === null || $current->assigned_to_id !== null) {
+                return false;
+            }
+
+            $this->saveOwner($current, $operator);
+
+            return true;
+        });
+
+        if ($taken) {
+            $this->syncOwner($ticket, $operator);
+
+            event(new TicketAssigned($ticket, $operator, $operator));
         }
 
+        return $taken;
+    }
+
+    protected function saveOwner(Ticket $ticket, Model $operator): void
+    {
+        $ticket->assigned_to_type = $operator->getMorphClass();
+        $ticket->assigned_to_id = $operator->getKey();
+        $ticket->save();
+    }
+
+    /** Brings the caller's own instance in line with the row just saved. */
+    protected function syncOwner(Ticket $ticket, Model $operator): void
+    {
         $ticket->assigned_to_type = $operator->getMorphClass();
         $ticket->assigned_to_id = $operator->getKey();
         $ticket->syncOriginalAttributes(['assigned_to_type', 'assigned_to_id']);
         $ticket->unsetRelation('assignedTo');
-
-        event(new TicketAssigned($ticket, $operator, $operator));
-
-        return true;
     }
 
     /**
@@ -187,17 +204,8 @@ class TicketService implements TicketRepository
 
             $previousOwner = $current->resolvedAssignedTo();
 
-            Ticket::query()
-                ->whereKey($current->getKey())
-                ->update([
-                    'assigned_to_type' => $operatorType,
-                    'assigned_to_id' => $operatorId,
-                ]);
-
-            $ticket->assigned_to_type = $operatorType;
-            $ticket->assigned_to_id = $operatorId;
-            $ticket->syncOriginalAttributes(['assigned_to_type', 'assigned_to_id']);
-            $ticket->unsetRelation('assignedTo');
+            $this->saveOwner($current, $operator);
+            $this->syncOwner($ticket, $operator);
 
             $operatorName = $operator->getAttribute('name') ?? "#{$operatorId}";
             $previousName = $previousOwner?->getAttribute('name') ?? ($previousId !== null ? "#{$previousId}" : null);
