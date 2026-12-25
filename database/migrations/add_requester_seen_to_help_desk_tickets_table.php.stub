@@ -1,0 +1,26 @@
+<?php
+
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+use JeffersonGoncalves\HelpDesk\Database\HelpDeskMigration;
+
+return new class extends HelpDeskMigration
+{
+    public function up(): void
+    {
+        Schema::table('help_desk_tickets', function (Blueprint $table) {
+            // High-water mark of the last comment the requester has seen.
+            // Plain unsigned integer (not a FK) so deleting a comment never
+            // rewrites the ticket row or depends on migration order.
+            $table->unsignedBigInteger('requester_seen_comment_id')->nullable()->after('last_replied_at');
+            $table->timestamp('requester_seen_at')->nullable()->after('requester_seen_comment_id');
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::table('help_desk_tickets', function (Blueprint $table) {
+            $table->dropColumn(['requester_seen_comment_id', 'requester_seen_at']);
+        });
+    }
+};

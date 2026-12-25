@@ -81,6 +81,7 @@ class HelpDeskServiceProvider extends PackageServiceProvider
                 'change_settings_to_text_in_help_desk_email_channels_table',
                 'add_email_notifications_to_help_desk_department_operator_table',
                 'add_about_to_help_desk_tickets_table',
+                'add_requester_seen_to_help_desk_tickets_table',
             ])
             ->hasTranslations()
             ->hasRoute('webhooks')

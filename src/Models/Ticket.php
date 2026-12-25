@@ -23,6 +23,7 @@ use InvalidArgumentException;
 use JeffersonGoncalves\HelpDesk\Concerns\ResolvesMorphedIdentity;
 use JeffersonGoncalves\HelpDesk\Concerns\UsesHelpDeskConnection;
 use JeffersonGoncalves\HelpDesk\Database\Factories\TicketFactory;
+use JeffersonGoncalves\HelpDesk\Enums\CommentType;
 use JeffersonGoncalves\HelpDesk\Enums\TicketPriority;
 use JeffersonGoncalves\HelpDesk\Enums\TicketStatus;
 
@@ -51,6 +52,8 @@ use JeffersonGoncalves\HelpDesk\Enums\TicketStatus;
  * @property Carbon|null $closed_at
  * @property Carbon|null $due_at
  * @property Carbon|null $last_replied_at
+ * @property int|null $requester_seen_comment_id
+ * @property Carbon|null $requester_seen_at
  * @property int|null $sla_policy_id
  * @property Carbon|null $first_response_at
  * @property Carbon|null $sla_first_response_due_at
@@ -124,6 +127,8 @@ class Ticket extends Model
         'closed_at',
         'due_at',
         'last_replied_at',
+        'requester_seen_comment_id',
+        'requester_seen_at',
         'sla_policy_id',
         'first_response_at',
         'sla_first_response_due_at',
@@ -142,6 +147,8 @@ class Ticket extends Model
         'closed_at' => 'datetime',
         'due_at' => 'datetime',
         'last_replied_at' => 'datetime',
+        'requester_seen_comment_id' => 'integer',
+        'requester_seen_at' => 'datetime',
         'first_response_at' => 'datetime',
         'sla_first_response_due_at' => 'datetime',
         'sla_resolution_due_at' => 'datetime',
@@ -628,6 +635,106 @@ class Ticket extends Model
     public function scopeUnassigned(Builder $query): Builder
     {
         return $query->whereNull('assigned_to_id');
+    }
+
+    /**
+     * Tickets with at least one unseen public reply from someone other than
+     * the requester (a comment without an author counts as not the requester's).
+     *
+     * @param  Builder<static>  $query
+     * @return Builder<static>
+     */
+    public function scopeWithUnseenReplies(Builder $query): Builder
+    {
+        $ticketsTable = $this->getTable();
+        $commentsTable = $this->comments()->getRelated()->getTable();
+
+        return $query->whereHas('comments', function (Builder $comments) use ($ticketsTable, $commentsTable): void {
+            $comments->where("{$commentsTable}.is_internal", false)
+                ->where("{$commentsTable}.type", CommentType::Reply)
+                ->where(function (Builder $author) use ($ticketsTable, $commentsTable): void {
+                    $author->whereNull("{$commentsTable}.author_type")
+                        ->orWhereNull("{$commentsTable}.author_id")
+                        ->orWhereNull("{$ticketsTable}.user_type")
+                        ->orWhereNull("{$ticketsTable}.user_id")
+                        ->orWhereColumn("{$commentsTable}.author_type", '!=', "{$ticketsTable}.user_type")
+                        ->orWhereColumn("{$commentsTable}.author_id", '!=', "{$ticketsTable}.user_id");
+                })
+                ->where(function (Builder $seen) use ($ticketsTable, $commentsTable): void {
+                    $seen->whereNull("{$ticketsTable}.requester_seen_comment_id")
+                        ->orWhereColumn("{$commentsTable}.id", '>', "{$ticketsTable}.requester_seen_comment_id");
+                });
+        });
+    }
+
+    /**
+     * Whether this ticket has a public reply from someone other than the
+     * requester with an id above the requester's seen marker.
+     */
+    public function hasUnseenReply(): bool
+    {
+        $userType = $this->getAttribute('user_type');
+        $userId = $this->getAttribute('user_id');
+
+        return $this->comments()
+            ->public()
+            ->replies()
+            ->when(
+                $userType !== null && $userId !== null,
+                fn (Builder $query) => $query->where(function (Builder $author) use ($userType, $userId): void {
+                    $author->whereNull('author_type')
+                        ->orWhereNull('author_id')
+                        ->orWhere('author_type', '!=', $userType)
+                        ->orWhere('author_id', '!=', $userId);
+                }),
+            )
+            ->when(
+                $this->requester_seen_comment_id !== null,
+                fn (Builder $query) => $query->where('id', '>', $this->requester_seen_comment_id),
+            )
+            ->exists();
+    }
+
+    /**
+     * Advance the requester's seen marker atomically. Never moves backwards,
+     * even when called on a stale instance loaded before a newer mark.
+     */
+    public function markSeenByRequester(?TicketComment $last = null): void
+    {
+        if ($last !== null && (int) $last->ticket_id !== (int) $this->getKey()) {
+            throw new InvalidArgumentException('Comment does not belong to this ticket.');
+        }
+
+        $targetId = $last !== null
+            ? $last->getKey()
+            : $this->comments()
+                ->public()
+                ->replies()
+                ->max('id');
+
+        if ($targetId === null) {
+            return;
+        }
+
+        $targetId = (int) $targetId;
+        $now = now();
+
+        $updated = static::withTrashed()
+            ->whereKey($this->getKey())
+            ->where(function (Builder $query) use ($targetId): void {
+                $query->whereNull('requester_seen_comment_id')
+                    ->orWhere('requester_seen_comment_id', '<', $targetId);
+            })
+            ->update([
+                'requester_seen_comment_id' => $targetId,
+                'requester_seen_at' => $now,
+            ]);
+
+        if ($updated > 0) {
+            $this->requester_seen_comment_id = $targetId;
+            $this->requester_seen_at = $now;
+            $this->syncOriginalAttributes(['requester_seen_comment_id', 'requester_seen_at']);
+        }
     }
 
     public function isOpen(): bool
