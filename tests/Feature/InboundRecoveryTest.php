@@ -413,6 +413,9 @@ it('deletes the files of emails without a ticket at the end of the retention', f
         ->and(arrive('half')->status)->toBe('failed')
         ->and(Storage::disk('local')->allFiles())->toHaveCount(2);
 
+    // It came in whole but was given up on, for example because it names no single sender.
+    InboundEmail::create(['message_id' => '<refused@example.com>', 'provider' => 'resend', 'provider_id' => 'refused', 'to_addresses' => [], 'text_body' => 'Hello', 'status' => 'failed', 'fetched_at' => now(), 'gave_up_at' => now()]);
+
     foreach ([2, 2, 40] as $days) {
         $this->travel($days)->days();
         app(InboundRecoveryService::class)->retryWaiting();

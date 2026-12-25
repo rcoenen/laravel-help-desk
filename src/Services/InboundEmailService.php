@@ -2,6 +2,8 @@
 
 namespace JeffersonGoncalves\HelpDesk\Services;
 
+use Closure;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use JeffersonGoncalves\HelpDesk\Events\InboundEmailReceived;
@@ -160,14 +162,15 @@ class InboundEmailService
     /**
      * Empty a row down to the provider's id and the hashes of the email and of
      * where it arrived, so the check knows it was here and does not bring it back. Files that belong to
-     * a ticket are left to whoever erases the ticket.
+     * a ticket are left to whoever erases the ticket. With $onlyWhen a row whose status has changed in
+     * the meantime is left alone.
      */
-    public function erase(InboundEmail $inboundEmail): void
+    public function erase(InboundEmail $inboundEmail, ?string $onlyWhen = null): void
     {
-        $inboundEmail->getConnection()->transaction(function () use ($inboundEmail): void {
+        $inboundEmail->getConnection()->transaction(function () use ($inboundEmail, $onlyWhen): void {
             $row = InboundEmail::query()->lockForUpdate()->find($inboundEmail->id);
 
-            if (! $row || $row->isErased()) {
+            if (! $row || $row->isErased() || ($onlyWhen !== null && $row->status !== $onlyWhen)) {
                 return;
             }
 
@@ -224,18 +227,27 @@ class InboundEmailService
         $listed = now()->subDays((int) config('help-desk.email.inbound.recovery.lookback_days', 29) + 1);
         $count = 0;
 
+        // An email that came in but was given up on is kept as long, counted
+        // from that moment.
+        $done = fn (array $statuses): Closure => fn (Builder $query) => $query
+            ->whereIn('status', $statuses)
+            ->orWhere(fn (Builder $query) => $query
+                ->where('status', 'failed')
+                ->whereNotNull('fetched_at')
+                ->where('gave_up_at', '<', $before));
+
         InboundEmail::where('created_at', '<', $before)
             ->where('created_at', '>=', $listed)
             ->whereNotNull('provider')
-            ->whereIn('status', ['processed', 'ignored', 'held'])
+            ->where($done(['processed', 'ignored', 'held']))
             ->eachById(function (InboundEmail $row) use (&$count): void {
-                $this->erase($row);
-                $count++;
+                $this->erase($row, $row->status);
+                $count += (int) $row->isErased();
             });
 
         InboundEmail::where('created_at', '<', $before)
             ->where(fn ($query) => $query->whereNull('provider')->orWhere('created_at', '<', $listed))
-            ->whereIn('status', ['processed', 'ignored', 'held', 'erased'])
+            ->where($done(['processed', 'ignored', 'held', 'erased']))
             ->eachById(function (InboundEmail $row) use (&$count): void {
                 $count += (int) $this->deleteWithFiles($row);
             });
