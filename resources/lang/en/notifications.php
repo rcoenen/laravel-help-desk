@@ -70,4 +70,17 @@ return [
         'title' => 'Title: :title',
         'action' => 'View Ticket',
     ],
+
+    'guest_reply' => [
+        'subject' => 'Re: :title (:reference)',
+        'greeting' => 'Hello!',
+        'reference' => 'Reference: :reference',
+    ],
+
+    'guest_confirmation' => [
+        'subject' => 'We received your message (:reference)',
+        'greeting' => 'Hello!',
+        'body' => 'We have received your message and will answer it.',
+        'reference' => 'Reference: :reference',
+    ],
 ];

@@ -6,17 +6,20 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Model;
 use JeffersonGoncalves\HelpDesk\Events\CommentAdded;
 use JeffersonGoncalves\HelpDesk\Models\Ticket;
+use JeffersonGoncalves\HelpDesk\Models\TicketComment;
 use JeffersonGoncalves\HelpDesk\Models\TicketWatcher;
+use JeffersonGoncalves\HelpDesk\Notifications\GuestReplyNotification;
 use JeffersonGoncalves\HelpDesk\Notifications\NewCommentNotification;
 
 class SendCommentAddedNotification implements ShouldQueue
 {
+    /**
+     * A worker that is faster than the transaction would not find the comment.
+     */
+    public bool $afterCommit = true;
+
     public function handle(CommentAdded $event): void
     {
-        if (! config('help-desk.notifications.notify_on.comment_added', true)) {
-            return;
-        }
-
         if ($event->comment->is_internal) {
             return;
         }
@@ -24,10 +27,22 @@ class SendCommentAddedNotification implements ShouldQueue
         $ticket = $event->ticket;
         $comment = $event->comment;
 
+        $mailsReplyText = $this->mailsReplyText($ticket, $comment);
+
+        if ($mailsReplyText) {
+            $class = config('help-desk.notifications.guest.reply') ?? GuestReplyNotification::class;
+
+            $ticket->notifyRequester(new $class($ticket, $comment));
+        }
+
+        if (! config('help-desk.notifications.notify_on.comment_added', true)) {
+            return;
+        }
+
         // Notify the ticket owner if the comment is not by them. Compared on
         // the stored keys rather than a loaded model, so this holds even when
         // the requester belongs to another application.
-        if ($comment->author_type !== $ticket->user_type || $comment->author_id !== $ticket->user_id) {
+        if (! $mailsReplyText && ! $ticket->isRequesterComment($comment) && ! ($ticket->isFromGuest() && $comment->isNote())) {
             $ticket->notifyRequester(new NewCommentNotification($ticket, $comment));
         }
 
@@ -49,5 +64,17 @@ class SendCommentAddedNotification implements ShouldQueue
                 }
             }
         }
+    }
+
+    /**
+     * The department's setting is the only thing that puts text in a mail, and
+     * then only a staff reply to a requester who has nowhere else to read it.
+     */
+    protected function mailsReplyText(Ticket $ticket, TicketComment $comment): bool
+    {
+        return $ticket->isFromGuest()
+            && $comment->isReply()
+            && ! $comment->isFromGuest()
+            && (bool) $ticket->department()->withTrashed()->first()?->reply_text_in_mail;
     }
 }

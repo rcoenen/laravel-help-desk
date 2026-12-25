@@ -23,6 +23,13 @@ use JeffersonGoncalves\HelpDesk\Database\Factories\DepartmentFactory;
  * @property bool $is_active
  * @property bool $only_owner_replies
  * @property int $sort_order
+ * @property bool $accepts_guest_mail Mail opens a guest ticket, also from an address that has an account.
+ * @property int|null $daily_guest_limit Tickets one address may open a day; null is no limit.
+ * @property bool $reply_text_in_mail
+ * @property string|null $mail_from_address Sender of the mails to guests.
+ * @property string|null $mail_from_name
+ * @property bool|null $mail_confirmation
+ * @property bool|null $confirmation_once_a_day
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property Carbon|null $deleted_at
@@ -49,12 +56,24 @@ class Department extends Model
         'is_active',
         'only_owner_replies',
         'sort_order',
+        'accepts_guest_mail',
+        'daily_guest_limit',
+        'reply_text_in_mail',
+        'mail_from_address',
+        'mail_from_name',
+        'mail_confirmation',
+        'confirmation_once_a_day',
     ];
 
     protected $casts = [
         'is_active' => 'boolean',
         'only_owner_replies' => 'boolean',
         'sort_order' => 'integer',
+        'accepts_guest_mail' => 'boolean',
+        'daily_guest_limit' => 'integer',
+        'reply_text_in_mail' => 'boolean',
+        'mail_confirmation' => 'boolean',
+        'confirmation_once_a_day' => 'boolean',
     ];
 
     protected static function newFactory(): DepartmentFactory

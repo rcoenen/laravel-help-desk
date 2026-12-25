@@ -44,6 +44,16 @@ class TicketFactory extends Factory
         ]);
     }
 
+    public function fromGuest(string $email, ?string $name = null): static
+    {
+        return $this->state(fn () => [
+            'user_type' => null,
+            'user_id' => null,
+            'requester_email' => $email,
+            'requester_name' => $name,
+        ]);
+    }
+
     public function assignedTo(Model $operator): static
     {
         return $this->state(fn () => [

@@ -33,7 +33,7 @@ class NotifyOperatorsOfTicketActivity implements ShouldQueue
 
             // Operator replies already reach the requester; only the other
             // direction is news to the operators.
-            if ($comment->author_type !== $ticket->user_type || $comment->author_id !== $ticket->user_id) {
+            if (! $ticket->isRequesterComment($comment) && ! $comment->isFromGuest()) {
                 return;
             }
         }

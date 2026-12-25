@@ -26,6 +26,9 @@ trait ScopesToCaller
 
         return Ticket::query()
             ->where('app_key', $request->attributes->get(VerifyHelpDeskSignature::ATTRIBUTE))
+            // A missing actor would otherwise read "user_type is null", which
+            // is every ticket of a requester without an account.
+            ->whereNotNull('user_type')
             ->where('user_type', is_array($actor) ? ($actor['type'] ?? null) : null)
             ->where('user_id', is_array($actor) ? ($actor['id'] ?? null) : null);
     }

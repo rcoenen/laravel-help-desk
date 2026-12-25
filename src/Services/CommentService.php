@@ -4,6 +4,8 @@ namespace JeffersonGoncalves\HelpDesk\Services;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use InvalidArgumentException;
 use JeffersonGoncalves\HelpDesk\Contracts\CommentRepository;
 use JeffersonGoncalves\HelpDesk\Enums\CommentType;
 use JeffersonGoncalves\HelpDesk\Events\CommentAdded;
@@ -24,6 +26,46 @@ class CommentService implements CommentRepository
         }
 
         return $this->addComment($ticket, $author, $body, CommentType::Reply, $options);
+    }
+
+    /**
+     * A public reply from someone known by email address only.
+     *
+     * @param  array<string, mixed>  $attributes  `email_message_id`, `is_internal` and `metadata`, as for addReply().
+     */
+    public function addGuestReply(Ticket $ticket, string $email, ?string $name, string $body, array $attributes = []): TicketComment
+    {
+        if (! filled($email)) {
+            throw new InvalidArgumentException('A guest reply needs an email address.');
+        }
+
+        if (! empty($attributes['attachments'])) {
+            throw new InvalidArgumentException('An attachment needs an uploader with an account, so a guest reply cannot carry one.');
+        }
+
+        $name = filled($name) ? Str::limit(trim($name), 255, '') : null;
+
+        return DB::transaction(function () use ($ticket, $email, $name, $body, $attributes) {
+            $comment = $ticket->comments()->create([
+                'author_type' => null,
+                'author_id' => null,
+                'author_email' => $email,
+                'author_name' => $name,
+                'body' => $body,
+                'type' => CommentType::Reply,
+                'is_internal' => $attributes['is_internal'] ?? false,
+                'email_message_id' => $attributes['email_message_id'] ?? null,
+                'metadata' => array_merge($attributes['metadata'] ?? [], [
+                    'author' => array_filter(['name' => $name, 'email' => mb_strtolower(trim($email))]),
+                ]),
+            ]);
+
+            $ticket->update(['last_replied_at' => now()]);
+
+            event(new CommentAdded($ticket, $comment));
+
+            return $comment;
+        });
     }
 
     public function addNote(Ticket $ticket, Model $author, string $body, array $options = []): TicketComment

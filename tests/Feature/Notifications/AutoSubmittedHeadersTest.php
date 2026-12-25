@@ -5,6 +5,7 @@ use JeffersonGoncalves\HelpDesk\Enums\TicketStatus;
 use JeffersonGoncalves\HelpDesk\Models\Department;
 use JeffersonGoncalves\HelpDesk\Models\Ticket;
 use JeffersonGoncalves\HelpDesk\Models\TicketComment;
+use JeffersonGoncalves\HelpDesk\Notifications\GuestReplyNotification;
 use JeffersonGoncalves\HelpDesk\Tests\TestUser;
 use Symfony\Component\Mime\Email;
 
@@ -57,6 +58,11 @@ it('marks every package notification as automated mail', function () {
         }
 
         if ((new ReflectionClass($class))->isAbstract()) {
+            continue;
+        }
+
+        // Carries what a person wrote, to a person: not automated mail.
+        if ($class === GuestReplyNotification::class) {
             continue;
         }
 

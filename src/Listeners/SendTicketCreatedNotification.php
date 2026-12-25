@@ -14,6 +14,12 @@ class SendTicketCreatedNotification implements ShouldQueue
             return;
         }
 
+        // A guest's address is no proof that they wrote. ConfirmationMailer
+        // answers them, once the mail processing has checked the sender.
+        if ($event->ticket->isFromGuest()) {
+            return;
+        }
+
         $event->ticket->notifyRequester(new TicketCreatedNotification($event->ticket));
     }
 }

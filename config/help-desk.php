@@ -1,6 +1,8 @@
 <?php
 
 use App\Models\User;
+use JeffersonGoncalves\HelpDesk\Notifications\GuestReplyNotification;
+use JeffersonGoncalves\HelpDesk\Notifications\GuestTicketConfirmationNotification;
 
 return [
 
@@ -214,6 +216,13 @@ return [
                 'webhook_password' => env('HELPDESK_POSTMARK_WEBHOOK_PASSWORD'),
             ],
 
+            /*
+            | Whether a ticket number in the subject is enough to add a mail
+            | to that ticket. Anyone can type one, so turn it off when only an
+            | answer to one of your own mails should join a ticket.
+            */
+            'match_subject_reference' => true,
+
             'store_raw_payload' => env('HELPDESK_STORE_RAW_PAYLOAD', false),
             'retention_days' => 30,
         ],
@@ -261,6 +270,19 @@ return [
         ],
 
         'queue' => env('HELPDESK_NOTIFICATION_QUEUE', 'default'),
+
+        /*
+        | Mails to a requester without an account. "reply" carries the text of
+        | a staff reply and is used for departments with reply_text_in_mail,
+        | whatever notify_on.comment_added says: for them the mail is the
+        | answer, not a notice about it. "confirmation" tells them a message
+        | arrived, for departments with mail_confirmation. To use your own
+        | words, name a class that extends the one given here.
+        */
+        'guest' => [
+            'reply' => GuestReplyNotification::class,
+            'confirmation' => GuestTicketConfirmationNotification::class,
+        ],
     ],
 
     /*

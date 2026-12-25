@@ -100,7 +100,7 @@ class SlaService
             return;
         }
 
-        if ($comment->author_type === $ticket->user_type && $comment->author_id === $ticket->user_id) {
+        if ($comment->isFromGuest() || $ticket->isRequesterComment($comment)) {
             return;
         }
 

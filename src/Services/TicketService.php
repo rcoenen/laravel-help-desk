@@ -29,6 +29,44 @@ class TicketService implements TicketRepository
 {
     public function create(array $data, Model $user): Ticket
     {
+        return $this->open($data, Ticket::snapshotOf($user), [
+            'user_type' => $user->getMorphClass(),
+            'user_id' => $user->getKey(),
+            'requester_email' => null,
+            'requester_name' => null,
+        ]);
+    }
+
+    /**
+     * A ticket for someone known by email address only. No account is looked
+     * up, also when the address belongs to one: an address is no proof of who
+     * is writing.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function createForGuest(array $data, string $email, ?string $name = null): Ticket
+    {
+        if (! filled($email)) {
+            throw new InvalidArgumentException('A guest ticket needs an email address.');
+        }
+
+        $name = filled($name) ? Str::limit(trim($name), 255, '') : null;
+
+        return $this->open($data, array_filter(['name' => $name, 'email' => mb_strtolower(trim($email))]), [
+            'user_type' => null,
+            'user_id' => null,
+            'requester_email' => $email,
+            'requester_name' => $name,
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @param  array<string, mixed>  $snapshot
+     * @param  array<string, mixed>  $requester
+     */
+    protected function open(array $data, array $snapshot, array $requester): Ticket
+    {
         $hasAbout = array_key_exists('about', $data);
         $about = $data['about'] ?? null;
         unset($data['about']);
@@ -37,7 +75,7 @@ class TicketService implements TicketRepository
             throw new InvalidArgumentException('The [about] value must be an Eloquent model or null.');
         }
 
-        return DB::transaction(function () use ($data, $user, $hasAbout, $about) {
+        return DB::transaction(function () use ($data, $snapshot, $requester, $hasAbout, $about) {
             // Not a column: the package has no companies table, so the label
             // travels in metadata the way the requester's name does.
             $companyName = $data['company_name'] ?? null;
@@ -45,8 +83,7 @@ class TicketService implements TicketRepository
 
             $ticket = new Ticket;
             $ticket->fill($data);
-            $ticket->user_type = $user->getMorphClass();
-            $ticket->user_id = $user->getKey();
+            $ticket->fill($requester);
 
             if ($hasAbout) {
                 $ticket->about_type = $about?->getMorphClass();
@@ -57,7 +94,7 @@ class TicketService implements TicketRepository
             // cannot load the requester, and a later rename or delete must not
             // rewrite who opened the ticket.
             $ticket->metadata = array_merge($ticket->metadata ?? [], [
-                'requester' => Ticket::snapshotOf($user),
+                'requester' => $snapshot,
             ], filled($companyName) ? ['company' => ['name' => (string) $companyName]] : []);
 
             if (! isset($data['source'])) {

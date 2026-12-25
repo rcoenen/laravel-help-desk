@@ -40,9 +40,11 @@ use JeffersonGoncalves\HelpDesk\Listeners\TrackSlaPause;
 use JeffersonGoncalves\HelpDesk\Services\AttachmentService;
 use JeffersonGoncalves\HelpDesk\Services\AutomationService;
 use JeffersonGoncalves\HelpDesk\Services\CommentService;
+use JeffersonGoncalves\HelpDesk\Services\ConfirmationMailer;
 use JeffersonGoncalves\HelpDesk\Services\DepartmentService;
 use JeffersonGoncalves\HelpDesk\Services\FeedbackService;
 use JeffersonGoncalves\HelpDesk\Services\FileEraser;
+use JeffersonGoncalves\HelpDesk\Services\GuestLimit;
 use JeffersonGoncalves\HelpDesk\Services\InboundEmailService;
 use JeffersonGoncalves\HelpDesk\Services\KnowledgeBaseService;
 use JeffersonGoncalves\HelpDesk\Services\SlaService;
@@ -87,6 +89,10 @@ class HelpDeskServiceProvider extends PackageServiceProvider
                 'add_requester_seen_to_help_desk_tickets_table',
                 'add_only_owner_replies_to_help_desk_departments_table',
                 'create_help_desk_pending_file_deletions_table',
+                'add_guest_requester_to_help_desk_tickets_table',
+                'add_guest_author_to_help_desk_ticket_comments_table',
+                'add_guest_mail_to_help_desk_departments_table',
+                'create_help_desk_outbound_emails_table',
             ])
             ->hasTranslations()
             ->hasRoute('webhooks')
@@ -133,6 +139,8 @@ class HelpDeskServiceProvider extends PackageServiceProvider
         $this->app->singleton(KnowledgeBaseService::class);
         $this->app->singleton(FileEraser::class);
         $this->app->singleton(TicketEraser::class);
+        $this->app->singleton(GuestLimit::class);
+        $this->app->singleton(ConfirmationMailer::class);
 
         $this->bindRepositories();
 
