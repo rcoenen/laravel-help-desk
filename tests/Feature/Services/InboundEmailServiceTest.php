@@ -88,3 +88,15 @@ it('cleans old processed emails', function () {
     expect($deleted)->toBe(2)
         ->and(InboundEmail::count())->toBe(2);
 });
+
+it('keeps an old email until its follow-up is finished or given up on', function () {
+    $old = ['created_at' => now()->subDays(60)];
+    $unfinished = InboundEmail::factory()->processed()->create($old + ['follow_up' => ['confirmation']]);
+    InboundEmail::factory()->processed()->create($old + ['follow_up' => ['confirmation'], 'gave_up_at' => now()]);
+    // Came with its content, so it was never fetched.
+    InboundEmail::factory()->failed()->create($old + ['gave_up_at' => now()->subDays(31)]);
+
+    $this->service->cleanOldEmails(30);
+
+    expect(InboundEmail::sole()->is($unfinished))->toBeTrue();
+});

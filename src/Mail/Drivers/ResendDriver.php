@@ -104,6 +104,7 @@ class ResendDriver implements EmailDriver
             'received_for' => $data['received_for'] ?? [],
             // Null when the answer does not say, which is not the same as none.
             'attachment_count' => is_array($data['attachments'] ?? null) ? count($data['attachments']) : null,
+            'attachment_ids' => array_column($data['attachments'] ?? [], 'id'),
         ];
     }
 

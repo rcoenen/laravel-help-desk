@@ -106,7 +106,7 @@ class InboundEmailFetcher
             'html_body' => $content['html_body'],
             'headers' => $content['headers'],
             'authentication' => $content['authentication'],
-            'attachments' => $this->attachments($inboundEmail, $apiKey, $content['attachment_count']),
+            'attachments' => $this->attachments($inboundEmail, $apiKey, $content['attachment_count'], $content['attachment_ids']),
         ];
 
         $named = (new InboundEmail($fields))->namedAddresses();
@@ -118,13 +118,14 @@ class InboundEmailFetcher
 
     /**
      * Downloads every attachment, also one that is refused: its content is
-     * part of what tells two emails apart. Fewer than the provider announced is
-     * a failure, or the email would pass for complete without its files.
+     * part of what tells two emails apart. Fewer than the provider announced, or
+     * others, is a failure, or the email would pass for complete without its files.
      *
      * @param  int|null  $count  as the content says, null when it does not
+     * @param  list<string>  $ids  as the content says, as far as it does
      * @return list<array<string, mixed>>
      */
-    protected function attachments(InboundEmail $inboundEmail, string $apiKey, ?int $count): array
+    protected function attachments(InboundEmail $inboundEmail, string $apiKey, ?int $count, array $ids): array
     {
         $expected = max((int) $inboundEmail->expected_attachments, (int) $count);
 
@@ -132,10 +133,18 @@ class InboundEmailFetcher
             return [];
         }
 
-        $items = $this->resendDriver->fetchAttachments((string) $inboundEmail->provider_id, $apiKey);
+        // The same one listed twice is one attachment.
+        $items = collect($this->resendDriver->fetchAttachments((string) $inboundEmail->provider_id, $apiKey))
+            ->unique(fn (array $item, int $index): string|int => $item['id'] ?? $index)
+            ->values()
+            ->all();
 
         if (count($items) < $expected) {
             throw EmailProcessingException::parsingFailed(count($items)." of {$expected} attachments are available.");
+        }
+
+        if (array_diff($ids, array_column($items, 'id')) !== []) {
+            throw EmailProcessingException::parsingFailed('Not every announced attachment is available.');
         }
 
         $attachments = [];

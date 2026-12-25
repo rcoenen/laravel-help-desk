@@ -11,10 +11,12 @@ use JeffersonGoncalves\HelpDesk\Events\InboundEmailRecovered;
 use JeffersonGoncalves\HelpDesk\Jobs\FetchInboundEmail;
 use JeffersonGoncalves\HelpDesk\Mail\AddressList;
 use JeffersonGoncalves\HelpDesk\Mail\ChannelResolver;
+use JeffersonGoncalves\HelpDesk\Mail\Drivers\ResendDriver;
 use JeffersonGoncalves\HelpDesk\Mail\EmailParser;
 use JeffersonGoncalves\HelpDesk\Models\InboundEmail;
 use JeffersonGoncalves\HelpDesk\Models\InboundMail;
 use JeffersonGoncalves\HelpDesk\Models\Ticket;
+use Throwable;
 
 class InboundEmailService
 {
@@ -22,6 +24,7 @@ class InboundEmailService
         protected EmailParser $emailParser,
         protected ChannelResolver $channelResolver,
         protected AttachmentService $attachmentService,
+        protected ResendDriver $resendDriver,
     ) {}
 
     /**
@@ -227,13 +230,16 @@ class InboundEmailService
         $listed = now()->subDays((int) config('help-desk.email.inbound.recovery.lookback_days', 29) + 1);
         $count = 0;
 
-        // An email that came in but was given up on is kept as long, counted
-        // from that moment.
+        // Not while something still has to happen after processing. An email
+        // that came in but was given up on is kept as long, counted from that
+        // moment. Without a provider it came with its content.
         $done = fn (array $statuses): Closure => fn (Builder $query) => $query
-            ->whereIn('status', $statuses)
+            ->where(fn (Builder $query) => $query
+                ->whereIn('status', $statuses)
+                ->where(fn (Builder $query) => $query->whereNull('follow_up')->orWhereNotNull('gave_up_at')))
             ->orWhere(fn (Builder $query) => $query
                 ->where('status', 'failed')
-                ->whereNotNull('fetched_at')
+                ->where(fn (Builder $query) => $query->whereNotNull('fetched_at')->orWhereNull('provider'))
                 ->where('gave_up_at', '<', $before));
 
         InboundEmail::where('created_at', '<', $before)
@@ -335,7 +341,7 @@ class InboundEmailService
             ->whereNull('provider')
             ->where(fn ($query) => $query->whereNull('provider_id')->orWhere('provider_id', 'like', 'message-id:%'))
             ->get()
-            ->first(fn (InboundEmail $row): bool => $this->isSameArrival($row, $providerId, $parsed));
+            ->first(fn (InboundEmail $row): bool => $this->isSameArrival($row, $provider, $providerId, $parsed));
 
         $row?->update(['provider' => $provider, 'provider_id' => $providerId, 'fetched_at' => $row->created_at]);
 
@@ -344,12 +350,12 @@ class InboundEmailService
 
     /**
      * By the provider's id in the payload when that was kept. Otherwise the
-     * sender, the subject and the addressees have to be equal, and the row has
-     * to be written when the provider received the email, not before.
+     * sender, the subject, the addressees and the text have to be equal, and the
+     * row has to be written when the provider received the email, not before.
      *
      * @param  array<string, mixed>  $parsed
      */
-    protected function isSameArrival(InboundEmail $row, string $providerId, array $parsed): bool
+    protected function isSameArrival(InboundEmail $row, string $provider, string $providerId, array $parsed): bool
     {
         $payload = json_decode((string) $row->raw_payload, true);
         $knownId = $payload['data']['email_id'] ?? $payload['email_id'] ?? null;
@@ -366,6 +372,32 @@ class InboundEmailService
             && $row->created_at->betweenIncluded($receivedAt->copy()->subMinutes(5), $receivedAt->copy()->addDay())
             && mb_strtolower((string) $row->from_address) === mb_strtolower((string) $this->fit($email['from_address']))
             && (string) $row->subject === (string) $this->fit($email['subject'])
-            && AddressList::parse($row->to_addresses) === AddressList::parse($email['to_addresses']);
+            && AddressList::parse($row->to_addresses) === AddressList::parse($email['to_addresses'])
+            && $this->hasSameText($row, $provider, $providerId);
+    }
+
+    /**
+     * An arrival comes without its text, so that is fetched. When that fails the
+     * email counts as another one: a second ticket is better than a lost email.
+     */
+    protected function hasSameText(InboundEmail $row, string $provider, string $providerId): bool
+    {
+        if ($provider !== $this->resendDriver->getDriverName()) {
+            return false;
+        }
+
+        try {
+            $content = $this->withoutNullBytes($this->resendDriver->fetchEmailContent(
+                $providerId,
+                (string) config('help-desk.email.inbound.resend.api_key'),
+            ));
+        } catch (Throwable $e) {
+            report($e);
+
+            return false;
+        }
+
+        return (string) $row->text_body === (string) $content['text_body']
+            && (string) $row->html_body === (string) $content['html_body'];
     }
 }

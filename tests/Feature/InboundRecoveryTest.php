@@ -369,10 +369,10 @@ it('opens a ticket for an erased email that is sent again to the same address', 
         ->and(Ticket::count())->toBe(1);
 });
 
-it('waits for every attachment that was announced', function () {
-    FakeMailbox::add('a', files: ['scan.txt' => 'content']);
+it('waits for every attachment that was announced', function (array $listed) {
+    FakeMailbox::add('a', files: ['scan.txt' => 'content', 'other.txt' => 'more']);
     $attachments = FakeMailbox::$mails['a']['attachments'];
-    FakeMailbox::$mails['a']['attachments'] = [];
+    FakeMailbox::$mails['a']['attachments'] = $listed;
 
     expect(arrive('a', $attachments)->status)->toBe('failed');
 
@@ -381,12 +381,15 @@ it('waits for every attachment that was announced', function () {
     $this->artisan('help-desk:recover-inbound')->assertSuccessful();
 
     expect(InboundEmail::sole()->status)->toBe('processed')
-        ->and(TicketAttachment::sole()->file_name)->toBe('scan.txt');
-});
+        ->and(TicketAttachment::pluck('file_name')->all())->toBe(['scan.txt', 'other.txt']);
+})->with([
+    'none listed' => [[]],
+    'one listed twice' => [array_fill(0, 2, ['id' => 'a-scan.txt', 'filename' => 'scan.txt', 'content_type' => 'text/plain', 'size' => 7])],
+]);
 
 it('takes an earlier row for an arrival only when it is the same email', function () {
-    $earlier = fn (string $from) => InboundEmail::factory()->processed()->create([
-        'message_id' => '<one@example.com>', 'from_address' => $from, 'subject' => 'Two addresses',
+    $earlier = fn (string $from, string $text = "Hello\n") => InboundEmail::factory()->processed()->create([
+        'message_id' => '<one@example.com>', 'from_address' => $from, 'subject' => 'Two addresses', 'text_body' => $text,
         'to_addresses' => ['support@abc123.resend.app'], 'created_at' => now()->subHours(2)->addMinute(),
     ]);
     $other = $earlier('joe@example.com');
@@ -401,6 +404,12 @@ it('takes an earlier row for an arrival only when it is the same email', functio
     FakeMailbox::add('b');
 
     expect(arrive('b')->is($same))->toBeTrue();
+
+    InboundEmail::query()->delete();
+    $changed = $earlier('jane@example.com', 'Something else');
+    FakeMailbox::add('c');
+
+    expect(arrive('c')->is($changed))->toBeFalse();
 });
 
 it('deletes the files of emails without a ticket at the end of the retention', function () {
