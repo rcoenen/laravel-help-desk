@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Database\Query\Grammars\PostgresGrammar;
+use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use JeffersonGoncalves\HelpDesk\Enums\CommentType;
@@ -15,6 +16,7 @@ use JeffersonGoncalves\HelpDesk\Models\EmailChannel;
 use JeffersonGoncalves\HelpDesk\Models\InboundEmail;
 use JeffersonGoncalves\HelpDesk\Models\OutboundEmail;
 use JeffersonGoncalves\HelpDesk\Models\Ticket;
+use JeffersonGoncalves\HelpDesk\Notifications\GuestTicketConfirmationNotification;
 use JeffersonGoncalves\HelpDesk\Services\CommentService;
 use JeffersonGoncalves\HelpDesk\Services\GuestLimit;
 use JeffersonGoncalves\HelpDesk\Services\InboundEmailService;
@@ -117,6 +119,19 @@ it('sends no confirmation to an automatic or an unverified sender', function (ar
     'automatic' => [['headers' => ['authentication-results' => 'mx.example.net; dkim=pass header.d=example.com', 'auto-submitted' => 'auto-replied']]],
     'unverified' => [['headers' => []]],
 ]);
+
+it('gives the confirmation the page an application names for it', function () {
+    $notification = new GuestTicketConfirmationNotification(guestMail()->ticket);
+    expect($notification->toMail(new AnonymousNotifiable)->markdown)->not->toBeNull();
+
+    config(['help-desk.notifications.guest.confirmation_view' => 'mail.received']);
+    $mail = $notification->toMail(new AnonymousNotifiable);
+
+    expect($mail->view)->toBe('mail.received')
+        ->and($mail->markdown)->toBeNull()
+        ->and($mail->viewData['ticket']->is($notification->ticket))->toBeTrue()
+        ->and($mail->subject)->toContain($notification->ticket->reference_number);
+});
 
 it('verifies nobody without a trusted server, unless the check is turned off', function () {
     config(['help-desk.email.inbound.trusted_authserv_ids' => []]);

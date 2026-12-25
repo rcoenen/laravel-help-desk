@@ -14,9 +14,10 @@ use JeffersonGoncalves\HelpDesk\Notifications\Concerns\MailsGuestRequester;
 /**
  * Tells a requester without an account that their message arrived. Repeats
  * nothing they wrote, not even the subject: the sender address is no proof,
- * and this must not carry someone's text to a third person. To use other
- * words, extend it, override message() and set
- * `help-desk.notifications.guest.confirmation`.
+ * and this must not carry someone's text to a third person. For a mail of
+ * your own, name a Blade view in `help-desk.notifications.guest.confirmation_view`;
+ * it receives the `$ticket`. To change more, extend this class, override
+ * message() and set `help-desk.notifications.guest.confirmation`.
  */
 class GuestTicketConfirmationNotification extends Notification implements ShouldQueue
 {
@@ -40,10 +41,18 @@ class GuestTicketConfirmationNotification extends Notification implements Should
 
     protected function message(): MailMessage
     {
-        return (new MailMessage)
+        $message = (new MailMessage)
             ->subject(__('help-desk::notifications.guest_confirmation.subject', [
                 'reference' => $this->ticket->reference_number,
-            ]))
+            ]));
+
+        $view = config('help-desk.notifications.guest.confirmation_view');
+
+        if (is_string($view) && $view !== '') {
+            return $message->view($view, ['ticket' => $this->ticket]);
+        }
+
+        return $message
             ->greeting(__('help-desk::notifications.guest_confirmation.greeting'))
             ->line(__('help-desk::notifications.guest_confirmation.body'))
             ->line(__('help-desk::notifications.guest_confirmation.reference', [

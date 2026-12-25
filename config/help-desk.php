@@ -319,11 +319,14 @@ return [
         | whatever notify_on.comment_added says: for them the mail is the
         | answer, not a notice about it. "confirmation" tells them a message
         | arrived, for departments with mail_confirmation. To use your own
-        | words, name a class that extends the one given here.
+        | words, name a class that extends the one given here. For only the
+        | body of the confirmation, name a Blade view in "confirmation_view";
+        | it receives the $ticket, and the subject stays a translation line.
         */
         'guest' => [
             'reply' => GuestReplyNotification::class,
             'confirmation' => GuestTicketConfirmationNotification::class,
+            'confirmation_view' => null,
             // Whether they are told that their ticket changed status or closed.
             'status' => true,
         ],
