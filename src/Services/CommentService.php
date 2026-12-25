@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\DB;
 use JeffersonGoncalves\HelpDesk\Contracts\CommentRepository;
 use JeffersonGoncalves\HelpDesk\Enums\CommentType;
 use JeffersonGoncalves\HelpDesk\Events\CommentAdded;
+use JeffersonGoncalves\HelpDesk\Exceptions\UnauthorizedOperatorException;
 use JeffersonGoncalves\HelpDesk\Models\Ticket;
 use JeffersonGoncalves\HelpDesk\Models\TicketComment;
 
@@ -18,6 +19,10 @@ class CommentService implements CommentRepository
 
     public function addReply(Ticket $ticket, Model $author, string $body, array $options = []): TicketComment
     {
+        if (! ($options['is_internal'] ?? false) && ! $ticket->canBeAnsweredBy($author)) {
+            throw UnauthorizedOperatorException::notOwner($ticket->id);
+        }
+
         return $this->addComment($ticket, $author, $body, CommentType::Reply, $options);
     }
 

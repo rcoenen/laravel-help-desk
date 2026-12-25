@@ -15,4 +15,9 @@ class UnauthorizedOperatorException extends RuntimeException
     {
         return new self("Operator is not authorized to manage ticket [{$ticketId}].");
     }
+
+    public static function notOwner(int $ticketId): self
+    {
+        return new self("Only the assigned operator may reply to ticket [{$ticketId}].");
+    }
 }

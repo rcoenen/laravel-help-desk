@@ -298,6 +298,26 @@ class Ticket extends Model
             && (string) $notifiable->getKey() === (string) $this->user_id;
     }
 
+    /**
+     * Whether the given user or operator may post a public reply. Requesters
+     * are always allowed; when the department restricts replies to the owner,
+     * only the currently assigned operator passes.
+     */
+    public function canBeAnsweredBy(Model $operator): bool
+    {
+        if ($this->isRequester($operator)) {
+            return true;
+        }
+
+        if (! $this->department->only_owner_replies) {
+            return true;
+        }
+
+        return $this->assigned_to_id !== null
+            && $this->assigned_to_type === $operator->getMorphClass()
+            && (string) $this->assigned_to_id === (string) $operator->getKey();
+    }
+
     public function assignedTo(): MorphTo
     {
         return $this->morphTo('assignedTo');

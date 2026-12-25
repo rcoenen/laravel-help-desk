@@ -1,0 +1,24 @@
+<?php
+
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+use JeffersonGoncalves\HelpDesk\Database\HelpDeskMigration;
+
+return new class extends HelpDeskMigration
+{
+    public function up(): void
+    {
+        Schema::table('help_desk_departments', function (Blueprint $table) {
+            // Opt-in per department: when on, only the assigned operator (or
+            // the requester) may post a public reply on the ticket.
+            $table->boolean('only_owner_replies')->default(false)->after('is_active');
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::table('help_desk_departments', function (Blueprint $table) {
+            $table->dropColumn('only_owner_replies');
+        });
+    }
+};
