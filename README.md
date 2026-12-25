@@ -1340,9 +1340,14 @@ EmailChannel::create([
 ]);
 ```
 
+When a public address is forwarded to the channel, list it in the settings: `['aliases' => ['help@example.com']]`.
+An email that names an alias counts as one that names the channel itself.
+
 An email that names several channels goes to the one with the highest `priority` (default 0). One email
 that arrives at two addresses makes one ticket, in the department of the highest channel. Set
 `help-desk.email.inbound.fallback_department` to a department slug for email that matches no channel.
+
+An email whose `From` header is not exactly one mailbox has no sender and fails: which address was meant is not guessed.
 
 To keep an email from becoming a ticket, list a class implementing `Contracts\InboundEmailFilter` in
 `help-desk.email.inbound.filters`.
@@ -1377,11 +1382,15 @@ They can only read and answer by mail, which is set per department:
 | `mail_from_address`, `mail_from_name` | Sender of every mail to a guest |
 | `reply_text_in_mail` | A staff reply is mailed with its text. Off by default, and never applies to a requester with an account |
 | `accepts_guest_mail` | Says that mail to this department opens guest tickets. For your mail processing to read |
-| `daily_guest_limit` | Tickets one address may open a day, checked with `app(GuestLimit::class)->reached($department, $email)` |
+| `daily_guest_limit` | Tickets one address may open a day, checked with `app(GuestLimit::class)->reached($department, $email)` in the transaction that opens the ticket |
 | `mail_confirmation` | `app(ConfirmationMailer::class)->sendFor($ticket)` confirms a new ticket, once. Call it yourself after checking the sender; no event does |
 | `confirmation_once_a_day` | At most one confirmation a day per address |
 
 Every mail to a guest gets a random `Message-ID` and is recorded under it in `help_desk_outbound_emails` before it is sent. `ThreadResolver::resolveAnswer($parsedEmail, $fromAddress)` finds the ticket an answer belongs to: `exact` when it names one of those mails and comes from the address that mail went to, otherwise at most a suggested `ticket`.
+
+An answer only joins a ticket, and a new ticket is only confirmed, when the sender is verified. That takes the name of your receiving mail server in `help-desk.email.inbound.trusted_authserv_ids`: without one, no sender is. Set `help-desk.email.inbound.verify_sender` to `false` to skip the check.
+
+A mail over the daily limit is held. `InboundEmail::held()` lists them, `InboundEmailService::heldCount()` counts them, and `InboundEmailService::release($inboundEmail)` opens one as a ticket after all.
 
 Replace the words through the translations, or with your own classes in `help-desk.notifications.guest`.
 

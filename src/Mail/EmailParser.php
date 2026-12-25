@@ -35,16 +35,10 @@ class EmailParser
             return $data['from_address'];
         }
 
-        if (isset($data['from']) && is_string($data['from'])) {
-            return $this->parseEmailFromString($data['from']);
-        }
-
-        if (isset($data['From'])) {
-            return $this->parseEmailFromString($data['From']);
-        }
-
-        if (isset($data['sender'])) {
-            return $this->parseEmailFromString($data['sender']);
+        foreach (['from', 'From', 'sender'] as $key) {
+            if (isset($data[$key])) {
+                return is_string($data[$key]) ? $this->parseEmailFromString($data[$key]) : null;
+            }
         }
 
         return null;
@@ -119,23 +113,11 @@ class EmailParser
 
     protected function parseEmailFromString(string $value): ?string
     {
-        if (preg_match('/<([^>]+)>/', $value, $matches)) {
-            return $matches[1];
-        }
-
-        if (filter_var(trim($value), FILTER_VALIDATE_EMAIL)) {
-            return trim($value);
-        }
-
-        return null;
+        return Mailbox::parse($value)?->address;
     }
 
     protected function parseNameFromString(string $value): ?string
     {
-        if (preg_match('/^(.+?)\s*</', $value, $matches)) {
-            return trim($matches[1], ' "\'');
-        }
-
-        return null;
+        return Mailbox::parse($value)?->name;
     }
 }

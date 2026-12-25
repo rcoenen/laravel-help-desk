@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 use JeffersonGoncalves\HelpDesk\Concerns\UsesHelpDeskConnection;
 use JeffersonGoncalves\HelpDesk\Database\Factories\EmailChannelFactory;
+use JeffersonGoncalves\HelpDesk\Mail\AddressList;
 
 /**
  * @property int $id
@@ -72,6 +73,21 @@ class EmailChannel extends Model
     public function inboundEmails(): HasMany
     {
         return $this->hasMany(InboundEmail::class, 'email_channel_id');
+    }
+
+    /**
+     * Every address that belongs to this channel, in lowercase: its own and
+     * those in `aliases` of its settings, such as a public address that is
+     * forwarded to it.
+     *
+     * @return list<string>
+     */
+    public function addresses(): array
+    {
+        return array_values(array_unique([
+            mb_strtolower(trim($this->email_address)),
+            ...AddressList::parse($this->settings['aliases'] ?? null),
+        ]));
     }
 
     /** @param Builder<static> $query */

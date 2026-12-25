@@ -5,6 +5,8 @@ use JeffersonGoncalves\HelpDesk\Mail\Drivers\MailgunDriver;
 use JeffersonGoncalves\HelpDesk\Mail\Drivers\PostmarkDriver;
 use JeffersonGoncalves\HelpDesk\Mail\Drivers\ResendDriver;
 use JeffersonGoncalves\HelpDesk\Mail\Drivers\SendGridDriver;
+use JeffersonGoncalves\HelpDesk\Mail\SenderCheck;
+use JeffersonGoncalves\HelpDesk\Mail\SenderCheckResult;
 
 it('parses a mailgun webhook payload', function () {
     $parsed = (new MailgunDriver)->parseWebhookPayload([
@@ -131,6 +133,25 @@ it('fetches resend email content from the receiving api and decodes its headers'
         ->and($content['headers']['date'])->toBe('2026-12-25T13:10:28.000Z')
         ->and($content['headers']['received'])->toBe(['from a by b', 'from c by d']);
 });
+
+it('keeps a repeated resend header in its order, so a result of the sender does not replace ours', function (array $headers) {
+    Http::fake(['api.resend.com/*' => Http::response(['headers' => $headers])]);
+
+    $content = (new ResendDriver)->fetchEmailContent('email_123', 're_test_key');
+
+    expect($content['headers']['authentication-results'])->toBe(['mx.example.net; dmarc=fail', 'mx.example.net; dmarc=pass header.from=example.com'])
+        ->and(SenderCheck::evaluate($content['headers'], 'jane@example.com', ['mx.example.net']))->toBe(SenderCheckResult::Failed);
+})->with([
+    'list' => [[
+        ['name' => 'Authentication-Results', 'value' => 'mx.example.net; dmarc=fail'],
+        ['name' => 'Subject', 'value' => 'Hello'],
+        ['name' => 'authentication-results', 'value' => 'mx.example.net; dmarc=pass header.from=example.com'],
+    ]],
+    'map' => [[
+        'Authentication-Results' => 'mx.example.net; dmarc=fail',
+        'authentication-results' => 'mx.example.net; dmarc=pass header.from=example.com',
+    ]],
+]);
 
 it('verifies a valid resend svix signature', function () {
     $rawSecret = 'raw-secret-bytes';

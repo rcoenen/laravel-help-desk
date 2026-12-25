@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Database\Query\Grammars\PostgresGrammar;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use JeffersonGoncalves\HelpDesk\Enums\CommentType;
@@ -14,6 +15,7 @@ use JeffersonGoncalves\HelpDesk\Models\InboundEmail;
 use JeffersonGoncalves\HelpDesk\Models\OutboundEmail;
 use JeffersonGoncalves\HelpDesk\Models\Ticket;
 use JeffersonGoncalves\HelpDesk\Services\CommentService;
+use JeffersonGoncalves\HelpDesk\Services\GuestLimit;
 use JeffersonGoncalves\HelpDesk\Services\InboundEmailService;
 use JeffersonGoncalves\HelpDesk\Services\TicketEraser;
 use JeffersonGoncalves\HelpDesk\Services\TicketService;
@@ -114,16 +116,40 @@ it('sends no confirmation to an automatic or an unverified sender', function (ar
     'unverified' => [['headers' => []]],
 ]);
 
+it('verifies nobody without a trusted server, unless the check is turned off', function () {
+    config(['help-desk.email.inbound.trusted_authserv_ids' => []]);
+    $ticket = guestMail()->ticket;
+    $answer = ['in_reply_to' => ourMail($ticket)];
+
+    expect($ticket->metadata['mail']['sender_verified'])->toBeFalse()
+        ->and(guestMail($answer)->ticket_id)->not->toBe($ticket->id);
+
+    config(['help-desk.email.inbound.verify_sender' => false]);
+
+    expect(guestMail($answer)->ticket_id)->toBe($ticket->id);
+});
+
+it('locks the department before it counts the tickets of today', function () {
+    $connection = $this->department->getConnection();
+    $connection->setQueryGrammar(new PostgresGrammar($connection));
+
+    $queries = $connection->pretend(fn () => app(GuestLimit::class)->reached($this->department, 'jane@example.com'));
+
+    expect($queries)->toHaveCount(2)
+        ->and($queries[0]['query'])->toContain('help_desk_departments')->toEndWith('for update')
+        ->and($queries[1]['query'])->toContain('help_desk_tickets')->toEndWith('for share');
+});
+
 it('holds a mail over the daily limit until someone releases it', function () {
     guestMail();
     guestMail();
     $held = guestMail();
 
-    expect($held->status)->toBe('held')
-        ->and(Ticket::count())->toBe(2);
-
-    app(InboundEmailService::class)->release($held);
-    app(InboundEmailService::class)->release($held);
+    expect(InboundEmail::held()->pluck('id')->all())->toBe([$held->id])
+        ->and(app(InboundEmailService::class)->heldCount())->toBe(1)
+        ->and(Ticket::count())->toBe(2)
+        ->and(app(InboundEmailService::class)->release($held))->toBeTrue()
+        ->and(app(InboundEmailService::class)->release($held))->toBeFalse();
 
     expect($held->fresh()->status)->toBe('processed')
         ->and(Ticket::count())->toBe(3);

@@ -97,7 +97,8 @@ class ResendDriver implements EmailDriver
             'in_reply_to' => $this->headerAsString($headers, 'in-reply-to'),
             'references' => $this->headerAsString($headers, 'references'),
             'message_id' => $data['message_id'] ?? $this->headerAsString($headers, 'message-id'),
-            'from' => $this->headerAsString($headers, 'from') ?? $data['from'] ?? null,
+            // Two From headers become a list, which is not one sender.
+            'from' => $this->headerAsString($headers, 'from', ', ') ?? $data['from'] ?? null,
             'to_addresses' => $data['to'] ?? [],
             'cc_addresses' => $data['cc'] ?? [],
             'received_for' => $data['received_for'] ?? [],
@@ -237,7 +238,9 @@ class ResendDriver implements EmailDriver
 
     /**
      * Resend gives an object with lowercase names. A repeated header is a JSON
-     * array in a string, and a date a quoted JSON string.
+     * array in a string, and a date a quoted JSON string. In a list of names and
+     * values it is there several times. Every value is kept, in the order given:
+     * that order tells what our own server wrote from what the sender did.
      *
      * @return array<string, string|list<string>>
      */
@@ -255,19 +258,22 @@ class ResendDriver implements EmailDriver
                 $value = is_string($decoded) || (is_array($decoded) && array_is_list($decoded)) ? $decoded : $value;
             }
 
-            $normalized[strtolower((string) $name)] = $value;
+            $name = strtolower(trim((string) $name));
+            $normalized[$name] = array_key_exists($name, $normalized)
+                ? [...(array) $normalized[$name], ...(array) $value]
+                : $value;
         }
 
         return $normalized;
     }
 
     /** @param  array<string, mixed>  $headers */
-    protected function headerAsString(array $headers, string $name): ?string
+    protected function headerAsString(array $headers, string $name, string $glue = ' '): ?string
     {
         $value = $headers[$name] ?? null;
 
         if (is_array($value)) {
-            $value = implode(' ', array_filter($value, 'is_string'));
+            $value = implode($glue, array_filter($value, 'is_string'));
         }
 
         return is_string($value) && trim($value) !== '' ? trim($value) : null;

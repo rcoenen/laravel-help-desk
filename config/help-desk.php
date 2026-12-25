@@ -233,9 +233,16 @@ return [
             /*
             | The names under which the receiving mail server signs its
             | Authentication-Results header, for example "mx.example.net". Only
-            | those are believed. With none, the sender of a mail is not checked.
+            | those are believed. With none, no sender counts as verified.
             */
             'trusted_authserv_ids' => array_filter(explode(',', (string) env('HELPDESK_INBOUND_TRUSTED_AUTHSERV_IDS', ''))),
+
+            /*
+            | Mail to a department that accepts guests only joins a ticket, and
+            | only gets a confirmation, when its sender is verified. False skips
+            | that check, so a forged address is taken for the real one.
+            */
+            'verify_sender' => env('HELPDESK_INBOUND_VERIFY_SENDER', true),
 
             /*
             | Classes implementing Contracts\InboundEmailFilter. The first one

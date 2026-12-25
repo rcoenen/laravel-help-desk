@@ -196,6 +196,31 @@ it('makes one ticket in the higher department of an email that arrived twice', f
         ->and(Storage::disk('local')->allFiles())->toBe([TicketAttachment::sole()->file_path]);
 })->with([[['low', 'high']], [['high', 'low']]]);
 
+it('matches a public address that is an alias of a channel, with the priority of that channel', function () {
+    EmailChannel::where('priority', 10)->first()->update(['settings' => ['aliases' => ['Privacy@example.com']]]);
+    FakeMailbox::add('a', ['headers' => ['from' => 'jane@example.com', 'to' => 'support@example.com, "P" <privacy@example.com>']]);
+
+    expect(arrive('a')->ticket->department_id)->toBe($this->high->id);
+});
+
+it('takes the sender from exactly one mailbox in the header, and nobody from anything else', function (string $from, ?string $address, ?string $name = null) {
+    FakeMailbox::add('a', ['from' => 'alice@example.com', 'headers' => ['from' => $from]]);
+
+    expect(arrive('a')->only(['from_address', 'from_name', 'status']))
+        ->toBe(['from_address' => $address, 'from_name' => $name, 'status' => 'failed']);
+})->with([
+    'an address in the name' => ['"Accounts <alice@example.com>" <bob@example.com>', 'bob@example.com', 'Accounts <alice@example.com>'],
+    'escapes and comments' => ['"Doe, \"J\"" (<alice@example.com>) <bob@example.com> (work)', 'bob@example.com', 'Doe, "J"'],
+    'the address as its own name' => ["'bob@example.com' <Bob@example.com>", 'Bob@example.com', "'bob@example.com'"],
+    'another address as the name' => ['alice@example.com <bob@example.com>', null],
+    'two in brackets' => ['Accounts <alice@example.com> <bob@example.com>', null],
+    'a list' => ['alice@example.com, bob@example.com', null],
+    'a group' => ['Team: bob@example.com;', null],
+    'an open quote' => ['"Accounts <alice@example.com> <bob@example.com>', null],
+    'one at too many' => ['<alice@example.com@example.org>', null],
+    'two headers' => ['["alice@example.com","bob@example.com"]', null],
+]);
+
 it('makes two tickets when the text differs or the address is the same', function (array $second) {
     FakeMailbox::add('a');
     FakeMailbox::add('b', $second);

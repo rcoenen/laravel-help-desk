@@ -91,7 +91,9 @@ class InboundEmailFetcher
             'message_id' => $fit($content['message_id']) ?? $inboundEmail->message_id,
             'in_reply_to' => $fit($content['in_reply_to']),
             'references' => $content['references'],
-            'from_address' => $inboundEmail->from_address ?? $fit($sender['from_address']),
+            // The header is what the sender check is about, so it replaces what
+            // the announcement said, also when it names no single sender.
+            'from_address' => $content['from'] === null ? $inboundEmail->from_address : $sender['from_address'],
             'from_name' => $inboundEmail->from_name ?? $fit($sender['from_name']),
             'to_addresses' => $content['to_addresses'] ?: $inboundEmail->to_addresses,
             'cc_addresses' => $content['cc_addresses'] ?: $inboundEmail->cc_addresses,

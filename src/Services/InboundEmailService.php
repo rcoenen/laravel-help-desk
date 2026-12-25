@@ -120,9 +120,19 @@ class InboundEmailService
     }
 
     /**
-     * Open a mail that was held over the daily limit as a ticket after all.
+     * How many mails were held over the daily limit and wait for a release.
+     * List them with InboundEmail::held().
      */
-    public function release(InboundEmail $inboundEmail): void
+    public function heldCount(): int
+    {
+        return InboundEmail::held()->count();
+    }
+
+    /**
+     * Open a mail that was held over the daily limit as a ticket after all.
+     * False when it was not held, for example because a colleague was first.
+     */
+    public function release(InboundEmail $inboundEmail): bool
     {
         $released = InboundEmail::whereKey($inboundEmail->id)
             ->where('status', 'held')
@@ -133,6 +143,8 @@ class InboundEmailService
         if ($released > 0) {
             event(new InboundEmailReceived($inboundEmail));
         }
+
+        return $released > 0;
     }
 
     /**

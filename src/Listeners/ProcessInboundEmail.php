@@ -248,14 +248,17 @@ class ProcessInboundEmail implements ShouldQueue
 
     /**
      * Whether the receiving mail server vouches for the sender. Without a
-     * server to trust in the config there is nothing to check.
+     * server to trust in the config nobody does.
      */
     protected function senderIsVerified(InboundEmail $inboundEmail): bool
     {
+        if (config('help-desk.email.inbound.verify_sender', true) === false) {
+            return true;
+        }
+
         $trusted = array_values(array_filter((array) config('help-desk.email.inbound.trusted_authserv_ids', [])));
 
-        return $trusted === []
-            || SenderCheck::evaluate($inboundEmail->headers ?? [], $inboundEmail->from_address, $trusted) === SenderCheckResult::Passed;
+        return SenderCheck::evaluate($inboundEmail->headers ?? [], $inboundEmail->from_address, $trusted) === SenderCheckResult::Passed;
     }
 
     protected function isAutomatic(InboundEmail $inboundEmail): bool

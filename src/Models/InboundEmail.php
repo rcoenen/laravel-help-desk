@@ -164,6 +164,16 @@ class InboundEmail extends Model
         return $query->where('status', 'failed');
     }
 
+    /**
+     * Mails over the daily limit, which wait for someone to release them.
+     *
+     * @param  Builder<static>  $query
+     */
+    public function scopeHeld(Builder $query): Builder
+    {
+        return $query->where('status', 'held');
+    }
+
     public function markProcessed(?int $ticketId = null, ?int $commentId = null): void
     {
         $this->update([
@@ -208,6 +218,11 @@ class InboundEmail extends Model
     public function isProcessed(): bool
     {
         return $this->status === 'processed';
+    }
+
+    public function isHeld(): bool
+    {
+        return $this->status === 'held';
     }
 
     public function isErased(): bool

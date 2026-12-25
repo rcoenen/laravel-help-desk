@@ -8,7 +8,7 @@ class ChannelResolver
 {
     /**
      * The channel an email belongs to: the one with the highest priority among
-     * those whose address it names.
+     * those whose address, or one of its aliases, it names.
      *
      * @param  list<string>  $addresses  as AddressList::parse() returns them
      */
@@ -23,6 +23,6 @@ class ChannelResolver
             ->orderByDesc('priority')
             ->orderBy('id')
             ->get()
-            ->first(fn (EmailChannel $channel): bool => in_array(mb_strtolower(trim($channel->email_address)), $addresses, true));
+            ->first(fn (EmailChannel $channel): bool => array_intersect($channel->addresses(), $addresses) !== []);
     }
 }
