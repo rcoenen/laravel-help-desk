@@ -1,0 +1,28 @@
+<?php
+
+use JeffersonGoncalves\HelpDesk\Database\HelpDeskMigration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends HelpDeskMigration
+{
+    public function up(): void
+    {
+        Schema::create('help_desk_pending_file_deletions', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('batch')->index();
+            $table->string('disk');
+            $table->string('path', 1024);
+            $table->boolean('is_directory')->default(false);
+            $table->string('context')->nullable();
+            $table->unsignedInteger('attempts')->default(0);
+            $table->text('last_error')->nullable();
+            $table->timestamps();
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('help_desk_pending_file_deletions');
+    }
+};

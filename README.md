@@ -627,6 +627,44 @@ HelpDesk::updateTicket($ticket, [
 HelpDesk::deleteTicket($ticket);
 ```
 
+### Erasing a Ticket for Good
+
+```php
+use JeffersonGoncalves\HelpDesk\Services\TicketEraser;
+
+app(TicketEraser::class)->erase($ticket);
+```
+
+This removes the ticket with everything that hangs on it: comments, attachments,
+history, watchers, feedback and the inbound emails it came from. The rows go in one
+transaction, together with saving the list of stored files. The files are erased after
+the commit, so rolling back an outer transaction (on the help desk connection) erases nothing.
+
+A file that cannot be erased stays listed in `help_desk_pending_file_deletions` with
+its error. Schedule the command that tries again:
+
+```php
+$schedule->command('help-desk:erase-files')->hourly();
+```
+
+Your application can list files of its own, for instance when it erases an account:
+
+```php
+use Illuminate\Support\Facades\DB;
+use JeffersonGoncalves\HelpDesk\Services\FileEraser;
+
+DB::transaction(function () use ($account) {
+    $batch = app(FileEraser::class)->schedule([
+        ['disk' => 'local', 'path' => $account->avatar_path],
+        ['disk' => 'local', 'path' => 'accounts/'.$account->id, 'is_directory' => true],
+    ], context: 'Account '.$account->id);
+
+    $account->delete();
+
+    DB::afterCommit(fn () => app(FileEraser::class)->work($batch));
+});
+```
+
 State is readable straight off the model:
 
 ```php
@@ -1085,6 +1123,7 @@ The package dispatches events that you can listen to in your application:
 | `TicketClosed` | Ticket was closed |
 | `TicketReopened` | Ticket was reopened |
 | `TicketDeleted` | Ticket was deleted |
+| `TicketErased` | Ticket was erased for good; carries its id, its reference number and the batch of files |
 | `CommentAdded` | A comment was added to a ticket |
 | `AttachmentAdded` | An attachment was added |
 | `AttachmentRemoved` | An attachment was removed |
@@ -1269,6 +1308,9 @@ php artisan help-desk:close-stale --days=14 --status=resolved
 
 # Dry run (see what would be closed)
 php artisan help-desk:close-stale --days=14 --dry-run
+
+# Erase the stored files that are still listed for erasure
+php artisan help-desk:erase-files
 ```
 
 ## Knowledge Base
