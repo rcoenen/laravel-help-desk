@@ -5,9 +5,10 @@ namespace JeffersonGoncalves\HelpDesk\Http\Controllers;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use JeffersonGoncalves\HelpDesk\Mail\AddressList;
+use JeffersonGoncalves\HelpDesk\Mail\ChannelResolver;
 use JeffersonGoncalves\HelpDesk\Mail\Drivers\ResendDriver;
 use JeffersonGoncalves\HelpDesk\Mail\EmailParser;
-use JeffersonGoncalves\HelpDesk\Models\EmailChannel;
 use JeffersonGoncalves\HelpDesk\Services\InboundEmailService;
 
 class ResendWebhookController extends Controller
@@ -16,6 +17,7 @@ class ResendWebhookController extends Controller
         protected InboundEmailService $inboundEmailService,
         protected EmailParser $emailParser,
         protected ResendDriver $resendDriver,
+        protected ChannelResolver $channelResolver,
     ) {}
 
     public function __invoke(Request $request): JsonResponse
@@ -28,24 +30,20 @@ class ResendWebhookController extends Controller
         }
 
         $parsed = $this->resendDriver->parseWebhookPayload($payload);
-        $parsedEmail = $this->emailParser->parse($parsed);
 
-        // Resend webhooks don't include the body - fetch it via API
-        $emailId = $parsed['email_id'] ?? null;
-        $apiKey = config('help-desk.email.inbound.resend.api_key');
+        // The webhook carries no text. Record the arrival and fetch the text in
+        // a queued job, so a failed fetch leaves something to retry.
+        if ($parsed['email_id'] && config('help-desk.email.inbound.resend.api_key')) {
+            $this->inboundEmailService->recordArrival('resend', $parsed);
 
-        if ($emailId && $apiKey) {
-            $emailContent = $this->resendDriver->fetchEmailContent($emailId, $apiKey);
-            $parsedEmail['text_body'] = $emailContent['text_body'];
-            $parsedEmail['html_body'] = $emailContent['html_body'];
-            $parsedEmail['in_reply_to'] = $emailContent['in_reply_to'] ?? $parsedEmail['in_reply_to'];
-            $parsedEmail['references'] = $emailContent['references'] ?? $parsedEmail['references'];
+            return response()->json(['status' => 'ok']);
         }
 
-        $recipient = $parsed['to_addresses'][0] ?? null;
-        $channel = $recipient
-            ? EmailChannel::where('email_address', $recipient)->where('driver', 'resend')->first()
-            : null;
+        $parsedEmail = $this->emailParser->parse($parsed);
+        $channel = $this->channelResolver->resolve(
+            AddressList::parse([$parsed['to_addresses'], $parsed['cc_addresses'], $parsed['received_for']]),
+            'resend',
+        );
 
         $this->inboundEmailService->store([
             'email_channel_id' => $channel?->id,

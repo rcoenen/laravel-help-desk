@@ -52,7 +52,7 @@ class AttachmentController
     {
         $ticket = $this->ticketOr404($request, $uuid);
 
-        $attachment = $ticket->attachments()->where('uuid', $attachmentUuid)->first();
+        $attachment = $ticket->publicAttachments()->where('uuid', $attachmentUuid)->first();
 
         if (! $attachment instanceof TicketAttachment) {
             throw new NotFoundHttpException;

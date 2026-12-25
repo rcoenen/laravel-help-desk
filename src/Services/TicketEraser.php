@@ -13,6 +13,7 @@ class TicketEraser
 {
     public function __construct(
         protected FileEraser $files,
+        protected InboundEmailService $inboundEmails,
     ) {}
 
     /**
@@ -24,19 +25,21 @@ class TicketEraser
      * nothing. A file that fails stays listed for help-desk:erase-files.
      *
      * @param  string|null  $context  Names the ticket in the list of files; its reference number by default.
+     * @param  bool  $onlyIfDeleted  Leave a ticket alone that someone restored in the meantime.
+     * @return bool Whether the ticket was there and is erased.
      */
-    public function erase(Ticket $ticket, ?string $context = null): void
+    public function erase(Ticket $ticket, ?string $context = null, bool $onlyIfDeleted = false): bool
     {
         $connection = $ticket->getConnection();
 
-        $connection->transaction(function () use ($connection, $ticket, $context): void {
+        return $connection->transaction(function () use ($connection, $ticket, $context, $onlyIfDeleted): bool {
             // Locked before its files are read, so that nobody can attach
             // another one in between.
             /** @var Ticket|null $locked */
             $locked = $ticket->newQueryWithoutScopes()->lockForUpdate()->find($ticket->getKey());
 
-            if ($locked === null) {
-                return;
+            if ($locked === null || ($onlyIfDeleted && ! $locked->trashed())) {
+                return false;
             }
 
             $id = $locked->id;
@@ -54,6 +57,8 @@ class TicketEraser
                     $this->files->work($batch);
                 }
             });
+
+            return true;
         });
     }
 
@@ -89,7 +94,8 @@ class TicketEraser
 
     /**
      * The original of a mail holds its full text, and the database only
-     * unlinks it when the ticket goes.
+     * unlinks it when the ticket goes. The row is emptied, not deleted, or a
+     * provider that still lists the mail would bring it back.
      */
     protected function eraseInboundEmails(Ticket $ticket): void
     {
@@ -109,7 +115,8 @@ class TicketEraser
                     ->push($ticket->email_message_id)
                     ->filter()
                     ->values()))
-            ->delete();
+            ->get()
+            ->each(fn (InboundEmail $inboundEmail) => $this->inboundEmails->erase($inboundEmail));
     }
 
     /**

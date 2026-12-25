@@ -17,6 +17,9 @@ use JeffersonGoncalves\HelpDesk\Notifications\OperatorTicketActivityNotification
  */
 class NotifyOperatorsOfTicketActivity implements ShouldQueue
 {
+    /** Nothing is mailed about a ticket whose transaction is rolled back. */
+    public bool $afterCommit = true;
+
     public function handle(TicketCreated|CommentAdded $event): void
     {
         $ticket = $event->ticket;

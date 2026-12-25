@@ -120,7 +120,7 @@ class TicketController
 
         $ticket->setRelation(
             'attachments',
-            $ticket->attachments()->oldest()->get(),
+            $ticket->publicAttachments()->oldest()->get(),
         );
 
         return TicketResource::make($ticket);

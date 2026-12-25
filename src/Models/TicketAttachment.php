@@ -19,8 +19,8 @@ use JeffersonGoncalves\HelpDesk\Database\Factories\TicketAttachmentFactory;
  * @property string $uuid
  * @property int $ticket_id
  * @property int|null $comment_id
- * @property string $uploaded_by_type
- * @property int $uploaded_by_id
+ * @property string|null $uploaded_by_type
+ * @property int|null $uploaded_by_id
  * @property string $file_name
  * @property string $file_path
  * @property string $disk

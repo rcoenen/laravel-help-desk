@@ -105,14 +105,18 @@ it('parses a resend webhook payload from the data wrapper', function () {
         ->and($parsed['to_addresses'])->toBe(['support@example.com']);
 });
 
-it('fetches resend email content via the api', function () {
+it('fetches resend email content from the receiving api and decodes its headers', function () {
     Http::fake([
-        'api.resend.com/emails/email_123' => Http::response([
+        'api.resend.com/emails/receiving/email_123' => Http::response([
             'text' => 'Fetched text body',
             'html' => '<p>Fetched HTML</p>',
             'headers' => [
-                ['name' => 'In-Reply-To', 'value' => '<reply@resend>'],
+                'in-reply-to' => '<reply@resend>',
+                'from' => '"Jane Doe" <jane@example.com>',
+                'date' => '"2026-12-25T13:10:28.000Z"',
+                'received' => '["from a by b","from c by d"]',
             ],
+            'authentication' => ['spf' => 'pass', 'dkim' => 'pass', 'dmarc' => 'pass'],
         ], 200),
     ]);
 
@@ -121,7 +125,11 @@ it('fetches resend email content via the api', function () {
     expect($content)
         ->text_body->toBe('Fetched text body')
         ->html_body->toBe('<p>Fetched HTML</p>')
-        ->in_reply_to->toBe('<reply@resend>');
+        ->in_reply_to->toBe('<reply@resend>')
+        ->from->toBe('"Jane Doe" <jane@example.com>')
+        ->authentication->toBe(['spf' => 'pass', 'dkim' => 'pass', 'dmarc' => 'pass'])
+        ->and($content['headers']['date'])->toBe('2026-12-25T13:10:28.000Z')
+        ->and($content['headers']['received'])->toBe(['from a by b', 'from c by d']);
 });
 
 it('verifies a valid resend svix signature', function () {

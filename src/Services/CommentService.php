@@ -21,10 +21,6 @@ class CommentService implements CommentRepository
 
     public function addReply(Ticket $ticket, Model $author, string $body, array $options = []): TicketComment
     {
-        if (! ($options['is_internal'] ?? false) && ! $ticket->canBeAnsweredBy($author)) {
-            throw UnauthorizedOperatorException::notOwner($ticket->id);
-        }
-
         return $this->addComment($ticket, $author, $body, CommentType::Reply, $options);
     }
 
@@ -45,7 +41,9 @@ class CommentService implements CommentRepository
 
         $name = filled($name) ? Str::limit(trim($name), 255, '') : null;
 
-        return DB::transaction(function () use ($ticket, $email, $name, $body, $attributes) {
+        return $ticket->getConnection()->transaction(function () use ($ticket, $email, $name, $body, $attributes) {
+            $ticket->lockedCopy();
+
             $comment = $ticket->comments()->create([
                 'author_type' => null,
                 'author_id' => null,
@@ -92,7 +90,13 @@ class CommentService implements CommentRepository
 
     public function addComment(Ticket $ticket, Model $author, string $body, CommentType $type, array $options = []): TicketComment
     {
-        return DB::transaction(function () use ($ticket, $author, $body, $type, $options) {
+        return $ticket->getConnection()->transaction(function () use ($ticket, $author, $body, $type, $options) {
+            $current = $ticket->lockedCopy();
+
+            if (! ($options['is_internal'] ?? false) && ! $current->canBeAnsweredBy($author)) {
+                throw UnauthorizedOperatorException::notOwner($ticket->id);
+            }
+
             $comment = $ticket->comments()->create([
                 'author_type' => $author->getMorphClass(),
                 'author_id' => $author->getKey(),

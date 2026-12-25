@@ -10,6 +10,12 @@ return [
         'no_user' => 'Nenhum usuário encontrado para o endereço de e-mail :email.',
         'ticket_created' => 'Novo chamado criado a partir do e-mail.',
         'comment_added' => 'Comentário adicionado ao chamado a partir do e-mail.',
+        'attachment_type_refused' => 'O anexo ":name" não foi mantido: este tipo de arquivo não é permitido.',
+        'attachment_size_refused' => 'O anexo ":name" não foi mantido: o arquivo é muito grande.',
+        'over_limit' => 'Este remetente atingiu o limite diário de novos chamados.',
+        'related_ticket' => 'Este e-mail parece pertencer ao chamado :reference, mas não foi aceito como resposta a ele.',
+        'sender_not_verified' => 'O remetente deste e-mail não pôde ser verificado. O endereço pode ser falso.',
+        'no_fallback_department' => 'Nenhum departamento corresponde ao padrão configurado ":slug".',
     ],
 
     'threading' => [

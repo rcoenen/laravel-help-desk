@@ -73,7 +73,8 @@ it('erases a deleted ticket with its rows, inbound emails and files, and nothing
     expect(Ticket::withTrashed()->pluck('id')->all())->toBe([$other->id])
         ->and(TicketComment::withTrashed()->count())->toBe(0)
         ->and(TicketAttachment::pluck('id')->all())->toBe([$kept->id])
-        ->and(InboundEmail::pluck('id')->all())->toBe([$keptMail->id])
+        ->and(InboundEmail::where('status', '!=', 'erased')->pluck('id')->all())->toBe([$keptMail->id])
+        ->and(InboundEmail::where('status', 'erased')->whereNotNull('from_address')->orWhereNotNull('text_body')->whereKeyNot($keptMail->id)->count())->toBe(0)
         ->and(PendingFileDeletion::count())->toBe(0)
         ->and(Storage::disk('local')->allFiles())->toBe([$kept->file_path]);
 

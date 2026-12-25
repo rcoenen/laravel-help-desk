@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Notifications\Notification;
 use Illuminate\Support\Arr;
@@ -26,6 +27,7 @@ use JeffersonGoncalves\HelpDesk\Database\Factories\TicketFactory;
 use JeffersonGoncalves\HelpDesk\Enums\CommentType;
 use JeffersonGoncalves\HelpDesk\Enums\TicketPriority;
 use JeffersonGoncalves\HelpDesk\Enums\TicketStatus;
+use JeffersonGoncalves\HelpDesk\Exceptions\TicketNotFoundException;
 
 /**
  * @property int $id
@@ -403,13 +405,29 @@ class Ticket extends Model
             return true;
         }
 
-        if (! $this->department->only_owner_replies) {
+        // A deleted department still has the rules its tickets were opened under.
+        $department = $this->department()->withTrashed()->first();
+
+        if (! $department?->only_owner_replies) {
             return true;
         }
 
         return $this->assigned_to_id !== null
             && $this->assigned_to_type === $operator->getMorphClass()
             && (string) $this->assigned_to_id === (string) $operator->getKey();
+    }
+
+    /**
+     * This ticket as it is in the database now, its row locked until the
+     * surrounding transaction ends. Rules about who may do what are checked on
+     * this copy: the instance at hand can be minutes old.
+     *
+     * @throws TicketNotFoundException when it is gone, or deleted
+     */
+    public function lockedCopy(): self
+    {
+        return self::query()->withoutGlobalScope('helpDeskApp')->lockForUpdate()->find($this->getKey())
+            ?? throw TicketNotFoundException::withUuid((string) $this->uuid);
     }
 
     public function assignedTo(): MorphTo
@@ -460,6 +478,19 @@ class Ticket extends Model
     public function attachments(): HasMany
     {
         return $this->hasMany(TicketAttachment::class, 'ticket_id');
+    }
+
+    /**
+     * What the requester may see: the files of the ticket itself and those of
+     * public comments, never those of a private note.
+     *
+     * @return HasMany<TicketAttachment, $this>
+     */
+    public function publicAttachments(): HasMany
+    {
+        return $this->attachments()->where(fn (Builder $query) => $query
+            ->whereNull('comment_id')
+            ->orWhereIn('comment_id', $this->comments()->public()->select('id')));
     }
 
     /** @return HasMany<TicketHistory, $this> */
@@ -826,9 +857,12 @@ class Ticket extends Model
         $targetId = (int) $targetId;
         $now = now();
 
+        // Past Eloquent, which would move updated_at: reading a ticket is no
+        // activity on it, and closing stale tickets goes by that column.
         $updated = static::withTrashed()
-            ->whereKey($this->getKey())
-            ->where(function (Builder $query) use ($targetId): void {
+            ->toBase()
+            ->where($this->getKeyName(), $this->getKey())
+            ->where(function (QueryBuilder $query) use ($targetId): void {
                 $query->whereNull('requester_seen_comment_id')
                     ->orWhere('requester_seen_comment_id', '<', $targetId);
             })

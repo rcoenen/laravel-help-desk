@@ -20,4 +20,9 @@ class UnauthorizedOperatorException extends RuntimeException
     {
         return new self("Only the assigned operator may reply to ticket [{$ticketId}].");
     }
+
+    public static function refused(int $ticketId): self
+    {
+        return new self("Ticket [{$ticketId}] cannot be assigned to this operator.");
+    }
 }

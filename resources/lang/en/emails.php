@@ -10,6 +10,12 @@ return [
         'no_user' => 'No user found for email address :email.',
         'ticket_created' => 'New ticket created from email.',
         'comment_added' => 'Comment added to ticket from email.',
+        'attachment_type_refused' => 'Attachment ":name" was not kept: this file type is not allowed.',
+        'attachment_size_refused' => 'Attachment ":name" was not kept: the file is too large.',
+        'over_limit' => 'This sender reached the daily limit of new tickets.',
+        'related_ticket' => 'This email seems to belong to ticket :reference, but it did not qualify as an answer to it.',
+        'sender_not_verified' => 'The sender of this email could not be verified. The address may be forged.',
+        'no_fallback_department' => 'No department matches the configured fallback ":slug".',
     ],
 
     'threading' => [

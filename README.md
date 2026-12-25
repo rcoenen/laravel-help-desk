@@ -1124,6 +1124,7 @@ $ticket->status->canTransitionTo(TicketStatus::Closed);
 
 Inbound email failures are not thrown at you — `ProcessInboundEmail` catches them and marks
 the row failed, so the message is visible on the `InboundEmail` record rather than in a log.
+Schedule `help-desk:recover-inbound` to retry those rows; `InboundEmailFailed` tells you when it gives up.
 
 ## Ticket Statuses
 
@@ -1167,6 +1168,10 @@ The package dispatches events that you can listen to in your application:
 | `AttachmentRemoved` | An attachment was removed |
 | `InboundEmailReceived` | An inbound email was received |
 | `InboundEmailProcessed` | An inbound email was processed |
+| `InboundEmailRecovered` | The check found an email the webhook never announced |
+| `InboundEmailLocked` | The provider keeps back the content because the account was over its quota |
+| `InboundEmailFailed` | An email was retried as often as allowed and is still not processed |
+| `InboundEmailMatchedHigherChannel` | A second copy of a reply arrived on a channel with a higher priority |
 
 ### Disabling Default Listeners
 
@@ -1291,6 +1296,18 @@ POST https://your-app.com/help-desk/webhooks/resend
 
 Select the `email.received` event type in your Resend webhook configuration.
 
+The webhook only records that an email arrived; a queued job fetches the text and the attachments. The
+key therefore needs full access, not only permission to send. Schedule the check that finds what the
+webhook missed and retries what failed:
+
+```php
+$schedule->command('help-desk:recover-inbound')->hourly()->withoutOverlapping();
+```
+
+The first run brings in every email of the last 29 days that is not in the database yet (see
+`help-desk.email.inbound.recovery`). `InboundRecoveryService::lastCompletedAt()` tells when it last ran
+to its end.
+
 #### Postmark
 
 ```env
@@ -1322,6 +1339,13 @@ EmailChannel::create([
     'is_active' => true,
 ]);
 ```
+
+An email that names several channels goes to the one with the highest `priority` (default 0). One email
+that arrives at two addresses makes one ticket, in the department of the highest channel. Set
+`help-desk.email.inbound.fallback_department` to a department slug for email that matches no channel.
+
+To keep an email from becoming a ticket, list a class implementing `Contracts\InboundEmailFilter` in
+`help-desk.email.inbound.filters`.
 
 ### Email Threading
 
@@ -1366,6 +1390,9 @@ Replace the words through the translations, or with your own classes in `help-de
 ```bash
 # Poll IMAP mailboxes for new emails
 php artisan help-desk:poll-imap
+
+# Bring in missed emails and retry failed ones
+php artisan help-desk:recover-inbound
 
 # Clean old processed inbound emails
 php artisan help-desk:clean-emails --days=30

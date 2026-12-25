@@ -12,6 +12,7 @@ use JeffersonGoncalves\HelpDesk\Commands\CleanInboundEmailsCommand;
 use JeffersonGoncalves\HelpDesk\Commands\CloseStaleTicketsCommand;
 use JeffersonGoncalves\HelpDesk\Commands\EraseFilesCommand;
 use JeffersonGoncalves\HelpDesk\Commands\PollImapMailboxCommand;
+use JeffersonGoncalves\HelpDesk\Commands\RecoverInboundCommand;
 use JeffersonGoncalves\HelpDesk\Commands\RunAutomationsCommand;
 use JeffersonGoncalves\HelpDesk\Contracts\AttachmentRepository;
 use JeffersonGoncalves\HelpDesk\Contracts\CommentRepository;
@@ -93,6 +94,10 @@ class HelpDeskServiceProvider extends PackageServiceProvider
                 'add_guest_author_to_help_desk_ticket_comments_table',
                 'add_guest_mail_to_help_desk_departments_table',
                 'create_help_desk_outbound_emails_table',
+                'add_priority_to_help_desk_email_channels_table',
+                'create_help_desk_inbound_mails_table',
+                'add_recovery_to_help_desk_inbound_emails_table',
+                'make_uploader_nullable_in_help_desk_ticket_attachments_table',
             ])
             ->hasTranslations()
             ->hasRoute('webhooks')
@@ -103,6 +108,7 @@ class HelpDeskServiceProvider extends PackageServiceProvider
                 CheckSlaBreachesCommand::class,
                 RunAutomationsCommand::class,
                 EraseFilesCommand::class,
+                RecoverInboundCommand::class,
             ]);
     }
 

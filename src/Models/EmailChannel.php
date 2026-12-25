@@ -18,6 +18,7 @@ use JeffersonGoncalves\HelpDesk\Database\Factories\EmailChannelFactory;
  * @property string $name
  * @property string $driver
  * @property string $email_address
+ * @property int $priority
  * @property array $settings
  * @property bool $is_active
  * @property Carbon|null $last_polled_at
@@ -38,13 +39,19 @@ class EmailChannel extends Model
         'name',
         'driver',
         'email_address',
+        'priority',
         'settings',
         'is_active',
         'last_polled_at',
         'last_error',
     ];
 
+    protected $attributes = [
+        'priority' => 0,
+    ];
+
     protected $casts = [
+        'priority' => 'integer',
         'settings' => 'encrypted:array',
         'is_active' => 'boolean',
         'last_polled_at' => 'datetime',

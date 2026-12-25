@@ -2,8 +2,13 @@
 
 namespace JeffersonGoncalves\HelpDesk\Mail\Drivers;
 
+use Carbon\CarbonInterface;
+use Generator;
+use Illuminate\Http\Client\RequestException;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use JeffersonGoncalves\HelpDesk\Contracts\EmailDriver;
+use JeffersonGoncalves\HelpDesk\Exceptions\EmailContentLockedException;
 use JeffersonGoncalves\HelpDesk\Exceptions\EmailProcessingException;
 use JeffersonGoncalves\HelpDesk\Models\EmailChannel;
 
@@ -43,6 +48,8 @@ class ResendDriver implements EmailDriver
             'from' => $data['from'] ?? null,
             'to_addresses' => $data['to'] ?? [],
             'cc_addresses' => $data['cc'] ?? [],
+            'received_for' => $data['received_for'] ?? [],
+            'received_at' => $data['created_at'] ?? null,
             'subject' => $data['subject'] ?? null,
             'text_body' => null, // Must be fetched via Resend API
             'html_body' => null, // Must be fetched via Resend API
@@ -52,46 +59,141 @@ class ResendDriver implements EmailDriver
     }
 
     /**
+     * The emails received since a moment, over all pages, in the shape of
+     * parseWebhookPayload().
+     *
+     * @return Generator<int, array<string, mixed>>
+     */
+    public function listReceived(string $apiKey, CarbonInterface $since): Generator
+    {
+        $items = $this->paged('emails/receiving', $apiKey, [
+            'start_date' => $since->copy()->utc()->toIso8601ZuluString(),
+        ]);
+
+        foreach ($items as $item) {
+            yield $this->parseWebhookPayload(['data' => $item + ['email_id' => $item['id']]]);
+        }
+    }
+
+    /**
      * Fetch the full email content from the Resend API.
      *
      * Resend webhooks only contain metadata. This method fetches
      * the full email body and headers from the Resend Received Emails API.
+     *
+     * @throws EmailContentLockedException when the provider keeps it back
+     * @throws EmailProcessingException
      */
     public function fetchEmailContent(string $emailId, string $apiKey): array
     {
-        $response = Http::withToken($apiKey)
-            ->get("https://api.resend.com/emails/{$emailId}");
-
-        if (! $response->successful()) {
-            throw EmailProcessingException::parsingFailed(
-                "Failed to fetch email content from Resend API: {$response->status()}"
-            );
-        }
-
-        $data = $response->json();
+        $data = $this->get("emails/receiving/{$emailId}", $apiKey);
+        $headers = $this->normalizeHeaders($data['headers'] ?? []);
 
         return [
             'text_body' => $data['text'] ?? null,
             'html_body' => $data['html'] ?? null,
-            'headers' => $data['headers'] ?? [],
-            'in_reply_to' => $this->extractHeader($data['headers'] ?? [], 'In-Reply-To'),
-            'references' => $this->extractHeader($data['headers'] ?? [], 'References'),
+            'headers' => $headers,
+            'authentication' => $data['authentication'] ?? null,
+            'in_reply_to' => $this->headerAsString($headers, 'in-reply-to'),
+            'references' => $this->headerAsString($headers, 'references'),
+            'message_id' => $data['message_id'] ?? $this->headerAsString($headers, 'message-id'),
+            'from' => $this->headerAsString($headers, 'from') ?? $data['from'] ?? null,
+            'to_addresses' => $data['to'] ?? [],
+            'cc_addresses' => $data['cc'] ?? [],
+            'received_for' => $data['received_for'] ?? [],
+            'has_attachments' => ! empty($data['attachments']),
         ];
     }
 
     /**
-     * Fetch attachment content from the Resend API.
+     * The attachments of an email, each with a temporary download_url.
+     *
+     * @return list<array<string, mixed>>
+     *
+     * @throws EmailProcessingException
      */
     public function fetchAttachments(string $emailId, string $apiKey): array
     {
-        $response = Http::withToken($apiKey)
-            ->get("https://api.resend.com/emails/{$emailId}/attachments");
+        return iterator_to_array($this->paged("emails/receiving/{$emailId}/attachments", $apiKey), false);
+    }
+
+    /**
+     * Download an attachment to a file, given a download_url.
+     *
+     * @throws EmailProcessingException
+     */
+    public function downloadAttachment(string $url, string $destination): void
+    {
+        // The address is signed by itself; the API key has no business there.
+        $response = Http::timeout(60)->sink($destination)->get($url);
 
         if (! $response->successful()) {
-            return [];
+            throw EmailProcessingException::parsingFailed(
+                "Failed to download an attachment from Resend: {$response->status()}"
+            );
+        }
+    }
+
+    /**
+     * Whether Resend refuses the content because the account was over its quota
+     * when the email arrived. Documented as 403 "email_above_quota".
+     */
+    protected function contentIsLocked(Response $response): bool
+    {
+        return $response->json('name') === 'email_above_quota';
+    }
+
+    /**
+     * @param  array<string, mixed>  $query
+     * @return array<string, mixed>
+     */
+    protected function get(string $path, string $apiKey, array $query = []): array
+    {
+        $response = Http::withToken($apiKey)
+            ->timeout(30)
+            ->retry(3, 1000, fn ($exception): bool => $exception instanceof RequestException
+                && $exception->response->status() === 429, throw: false)
+            ->get("https://api.resend.com/{$path}", $query);
+
+        if ($this->contentIsLocked($response)) {
+            throw new EmailContentLockedException('Resend keeps the content back: the account was over its quota.');
         }
 
-        return $response->json('data') ?? [];
+        $data = $response->json();
+
+        if (! $response->successful() || ! is_array($data)) {
+            throw EmailProcessingException::parsingFailed(
+                "Failed to fetch {$path} from the Resend API: {$response->status()}"
+            );
+        }
+
+        return $data;
+    }
+
+    /**
+     * @param  array<string, mixed>  $query
+     * @return Generator<int, array<string, mixed>>
+     */
+    protected function paged(string $path, string $apiKey, array $query = []): Generator
+    {
+        $after = null;
+
+        do {
+            $page = $this->get($path, $apiKey, array_filter(['limit' => 100, 'after' => $after] + $query));
+            $items = $page['data'] ?? [];
+
+            yield from array_values($items);
+
+            $last = $items === [] ? null : (end($items)['id'] ?? null);
+            $hasMore = (bool) ($page['has_more'] ?? false);
+
+            // Stopping quietly here would pass for a complete list.
+            if ($hasMore && ($last === null || $last === $after)) {
+                throw EmailProcessingException::parsingFailed("The Resend API gave no way to the next page of {$path}.");
+            }
+
+            $after = $last;
+        } while ($hasMore);
     }
 
     /**
@@ -133,14 +235,41 @@ class ResendDriver implements EmailDriver
         return false;
     }
 
-    protected function extractHeader(array $headers, string $name): ?string
+    /**
+     * Resend gives an object with lowercase names. A repeated header is a JSON
+     * array in a string, and a date a quoted JSON string.
+     *
+     * @return array<string, string|list<string>>
+     */
+    protected function normalizeHeaders(array $headers): array
     {
-        foreach ($headers as $header) {
-            if (is_array($header) && isset($header['name']) && strcasecmp($header['name'], $name) === 0) {
-                return $header['value'] ?? null;
+        $normalized = [];
+
+        foreach ($headers as $name => $value) {
+            if (is_array($value) && isset($value['name'])) {
+                [$name, $value] = [$value['name'], $value['value'] ?? ''];
             }
+
+            if (is_string($value) && preg_match('/^\s*["\[]/', $value)) {
+                $decoded = json_decode($value, true);
+                $value = is_string($decoded) || (is_array($decoded) && array_is_list($decoded)) ? $decoded : $value;
+            }
+
+            $normalized[strtolower((string) $name)] = $value;
         }
 
-        return null;
+        return $normalized;
+    }
+
+    /** @param  array<string, mixed>  $headers */
+    protected function headerAsString(array $headers, string $name): ?string
+    {
+        $value = $headers[$name] ?? null;
+
+        if (is_array($value)) {
+            $value = implode(' ', array_filter($value, 'is_string'));
+        }
+
+        return is_string($value) && trim($value) !== '' ? trim($value) : null;
     }
 }

@@ -1,0 +1,22 @@
+<?php
+
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+use JeffersonGoncalves\HelpDesk\Database\HelpDeskMigration;
+
+return new class extends HelpDeskMigration
+{
+    public function up(): void
+    {
+        Schema::table('help_desk_ticket_attachments', function (Blueprint $table) {
+            // A file that came by email may be from someone without an account.
+            $table->string('uploaded_by_type')->nullable()->change();
+            $table->unsignedBigInteger('uploaded_by_id')->nullable()->change();
+        });
+    }
+
+    /**
+     * Intentionally a no-op: rows without an uploader would not fit back.
+     */
+    public function down(): void {}
+};

@@ -21,6 +21,7 @@ use JeffersonGoncalves\HelpDesk\Events\TicketStatusChanged;
 use JeffersonGoncalves\HelpDesk\Events\TicketUpdated;
 use JeffersonGoncalves\HelpDesk\Exceptions\InvalidStatusTransitionException;
 use JeffersonGoncalves\HelpDesk\Exceptions\TicketNotFoundException;
+use JeffersonGoncalves\HelpDesk\Exceptions\UnauthorizedOperatorException;
 use JeffersonGoncalves\HelpDesk\Models\Ticket;
 use JeffersonGoncalves\HelpDesk\Models\TicketHistory;
 use JeffersonGoncalves\HelpDesk\Models\TicketWatcher;
@@ -184,7 +185,7 @@ class TicketService implements TicketRepository
      */
     public function take(Ticket $ticket, Model $operator): bool
     {
-        $taken = DB::transaction(function () use ($ticket, $operator): bool {
+        $taken = $ticket->getConnection()->transaction(function () use ($ticket, $operator): bool {
             $current = Ticket::query()->lockForUpdate()->find($ticket->getKey());
 
             if ($current === null || $current->assigned_to_id !== null) {
@@ -209,7 +210,11 @@ class TicketService implements TicketRepository
     {
         $ticket->assigned_to_type = $operator->getMorphClass();
         $ticket->assigned_to_id = $operator->getKey();
-        $ticket->save();
+
+        // A listener on the model can refuse without an exception.
+        if (! $ticket->save()) {
+            throw UnauthorizedOperatorException::refused($ticket->id);
+        }
     }
 
     /** Brings the caller's own instance in line with the row just saved. */
@@ -227,7 +232,7 @@ class TicketService implements TicketRepository
      */
     public function takeOver(Ticket $ticket, Model $operator): void
     {
-        DB::transaction(function () use ($ticket, $operator): void {
+        $ticket->getConnection()->transaction(function () use ($ticket, $operator): void {
             $current = Ticket::query()->lockForUpdate()->findOrFail($ticket->getKey());
 
             $previousType = $current->assigned_to_type;

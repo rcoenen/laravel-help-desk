@@ -1,0 +1,153 @@
+<?php
+
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Notification;
+use JeffersonGoncalves\HelpDesk\Enums\CommentType;
+use JeffersonGoncalves\HelpDesk\Enums\TicketStatus;
+use JeffersonGoncalves\HelpDesk\Events\InboundEmailReceived;
+use JeffersonGoncalves\HelpDesk\Exceptions\TicketNotFoundException;
+use JeffersonGoncalves\HelpDesk\Exceptions\UnauthorizedOperatorException;
+use JeffersonGoncalves\HelpDesk\Listeners\ProcessInboundEmail;
+use JeffersonGoncalves\HelpDesk\Models\Department;
+use JeffersonGoncalves\HelpDesk\Models\EmailChannel;
+use JeffersonGoncalves\HelpDesk\Models\InboundEmail;
+use JeffersonGoncalves\HelpDesk\Models\OutboundEmail;
+use JeffersonGoncalves\HelpDesk\Models\Ticket;
+use JeffersonGoncalves\HelpDesk\Services\CommentService;
+use JeffersonGoncalves\HelpDesk\Services\InboundEmailService;
+use JeffersonGoncalves\HelpDesk\Services\TicketEraser;
+use JeffersonGoncalves\HelpDesk\Services\TicketService;
+use JeffersonGoncalves\HelpDesk\Tests\TestUser;
+
+beforeEach(function () {
+    Notification::fake();
+    config(['help-desk.email.inbound.trusted_authserv_ids' => ['mx.example.net']]);
+    Event::listen(InboundEmailReceived::class, ProcessInboundEmail::class);
+
+    $this->department = Department::factory()->create([
+        'is_active' => true, 'accepts_guest_mail' => true, 'daily_guest_limit' => 2,
+        'reply_text_in_mail' => true, 'mail_confirmation' => true,
+        'mail_from_address' => 'support@example.org',
+    ]);
+    $this->channel = EmailChannel::factory()->driver('resend')->create([
+        'department_id' => $this->department->id, 'email_address' => 'support@abc123.resend.app',
+    ]);
+});
+
+/** @param array<string, mixed> $overrides */
+function guestMail(array $overrides = []): InboundEmail
+{
+    static $n = 0;
+    $n++;
+
+    return app(InboundEmailService::class)->store(array_replace([
+        'email_channel_id' => test()->channel->id,
+        'provider_id' => "guest-{$n}",
+        'message_id' => "<guest-{$n}@example.com>",
+        'from_address' => 'jane@example.com',
+        'from_name' => 'Jane Doe',
+        'to_addresses' => ['support@abc123.resend.app'],
+        'subject' => 'A question',
+        'text_body' => 'How does it work?',
+        'headers' => ['authentication-results' => 'mx.example.net; dkim=pass header.d=example.com'],
+        'status' => 'pending',
+    ], $overrides))->fresh();
+}
+
+/** The mail we sent about a ticket, which an answer names. */
+function ourMail(Ticket $ticket, string $to = 'jane@example.com'): string
+{
+    return OutboundEmail::create([
+        'ticket_id' => $ticket->id, 'message_id' => $id = '<ours-'.uniqid().'@example.org>', 'to_address' => $to, 'kind' => 'reply',
+    ])->message_id;
+}
+
+it('opens a ticket for someone without an account, also when an account has that address', function () {
+    TestUser::create(['name' => 'Jane', 'email' => 'jane@example.com']);
+
+    $ticket = guestMail()->ticket;
+
+    expect($ticket->isFromGuest())->toBeTrue()
+        ->and($ticket->requesterEmail())->toBe('jane@example.com')
+        ->and($ticket->department_id)->toBe($this->department->id)
+        ->and($ticket->comments()->count())->toBe(0)
+        ->and(OutboundEmail::where('kind', OutboundEmail::KIND_CONFIRMATION)->count())->toBe(1);
+});
+
+it('adds an answer from the address our mail went to, without the quoted text, and reopens', function () {
+    $ticket = guestMail()->ticket;
+    app(TicketService::class)->close($ticket);
+
+    $row = guestMail([
+        'in_reply_to' => ourMail($ticket),
+        'text_body' => "Thanks, one more thing.\n\nOn Fri, 25 Dec 2026 at 13:10, Support <support@example.org> wrote:\n> The older text",
+    ]);
+
+    expect($row->ticket_id)->toBe($ticket->id)
+        ->and($row->comment->body)->toBe('Thanks, one more thing.')
+        ->and($ticket->fresh()->status)->toBe(TicketStatus::Open)
+        ->and(Ticket::count())->toBe(1);
+});
+
+it('gives any other answer a ticket of its own, with a private note', function (array $overrides) {
+    $ticket = guestMail()->ticket;
+
+    $row = guestMail(['in_reply_to' => ourMail($ticket)] + $overrides);
+    $notes = $row->ticket->comments()->where('is_internal', true)->pluck('body')->implode(' ');
+
+    expect($row->ticket_id)->not->toBe($ticket->id)
+        ->and($notes)->toContain($ticket->reference_number)
+        ->and($ticket->comments()->count())->toBe(0);
+})->with([
+    'from another address' => [['from_address' => 'joe@example.com']],
+    'from a forged address' => [['headers' => ['authentication-results' => 'mx.example.net; dkim=fail header.d=example.com; dmarc=fail header.from=example.com']]],
+    'with a result nobody vouches for' => [['headers' => ['authentication-results' => 'evil.example; dkim=pass header.d=example.com']]],
+]);
+
+it('sends no confirmation to an automatic or an unverified sender', function (array $overrides) {
+    guestMail($overrides);
+
+    expect(Ticket::count())->toBe(1)
+        ->and(OutboundEmail::count())->toBe(0);
+})->with([
+    'automatic' => [['headers' => ['authentication-results' => 'mx.example.net; dkim=pass header.d=example.com', 'auto-submitted' => 'auto-replied']]],
+    'unverified' => [['headers' => []]],
+]);
+
+it('holds a mail over the daily limit until someone releases it', function () {
+    guestMail();
+    guestMail();
+    $held = guestMail();
+
+    expect($held->status)->toBe('held')
+        ->and(Ticket::count())->toBe(2);
+
+    app(InboundEmailService::class)->release($held);
+    app(InboundEmailService::class)->release($held);
+
+    expect($held->fresh()->status)->toBe('processed')
+        ->and(Ticket::count())->toBe(3);
+});
+
+it('checks ownership and deletion on the ticket as it is now', function () {
+    $this->department->update(['only_owner_replies' => true]);
+    [$first, $second] = [TestUser::create(['name' => 'A', 'email' => 'a@example.org']), TestUser::create(['name' => 'B', 'email' => 'b@example.org'])];
+    $ticket = guestMail()->ticket;
+    app(TicketService::class)->take($ticket, $first);
+
+    $stale = Ticket::find($ticket->id);
+    app(TicketService::class)->takeOver(Ticket::find($ticket->id), $second);
+
+    expect(fn () => app(CommentService::class)->addComment($stale, $first, 'Too late', CommentType::Reply))->toThrow(UnauthorizedOperatorException::class);
+
+    $ticket->delete();
+
+    expect(fn () => app(CommentService::class)->addNote($stale, $first, 'Too late'))->toThrow(TicketNotFoundException::class);
+});
+
+it('does not erase a ticket that was restored in the meantime', function () {
+    $ticket = guestMail()->ticket;
+
+    expect(app(TicketEraser::class)->erase($ticket, onlyIfDeleted: true))->toBeFalse()
+        ->and(Ticket::count())->toBe(1);
+});
