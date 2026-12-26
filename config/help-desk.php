@@ -332,6 +332,8 @@ return [
             'reply' => GuestReplyNotification::class,
             'reply_view' => null,
             'max_reply_attachments_size' => 15360, // KB, all files together
+            // Slugs of departments whose mailed replies take no files.
+            'departments_without_reply_files' => [],
             'confirmation' => GuestTicketConfirmationNotification::class,
             'confirmation_view' => null,
             // Whether they are told that their ticket changed status or closed.

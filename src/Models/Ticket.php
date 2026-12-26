@@ -291,6 +291,18 @@ class Ticket extends Model
             && (bool) $this->department()->withTrashed()->first()?->reply_text_in_mail;
     }
 
+    /**
+     * Whether a staff reply may take files. Not when it goes by mail from a
+     * department that keeps files out of its mail.
+     */
+    public function repliesTakeFiles(): bool
+    {
+        $without = (array) config('help-desk.notifications.guest.departments_without_reply_files', []);
+
+        return ! $this->mailsReplies()
+            || ! in_array($this->department()->withTrashed()->first()?->slug, $without, true);
+    }
+
     public function isFromGuestWithEmail(?string $email): bool
     {
         return $this->isFromGuest()

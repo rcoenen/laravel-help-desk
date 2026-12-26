@@ -1408,7 +1408,7 @@ A mail over the daily limit is held. `InboundEmail::held()` lists them, `Inbound
 
 Replace the words through the translations, the body with a view of your own, or the whole mail with your own classes, all in `help-desk.notifications.guest`.
 
-`$ticket->mailsReplies()` says whether a reply on this ticket goes by mail. A form that takes files for one should refuse more than `help-desk.notifications.guest.max_reply_attachments_size` together: the mail would not arrive.
+`$ticket->mailsReplies()` says whether a reply on this ticket goes by mail. A form that takes files for one should refuse more than `help-desk.notifications.guest.max_reply_attachments_size` together: the mail would not arrive. To keep files out of the mailed replies of a department, name its slug in `help-desk.notifications.guest.departments_without_reply_files`; `$ticket->repliesTakeFiles()` tells the form.
 
 ## Artisan Commands
 
