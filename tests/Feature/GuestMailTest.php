@@ -16,6 +16,7 @@ use JeffersonGoncalves\HelpDesk\Models\EmailChannel;
 use JeffersonGoncalves\HelpDesk\Models\InboundEmail;
 use JeffersonGoncalves\HelpDesk\Models\OutboundEmail;
 use JeffersonGoncalves\HelpDesk\Models\Ticket;
+use JeffersonGoncalves\HelpDesk\Notifications\GuestReplyNotification;
 use JeffersonGoncalves\HelpDesk\Notifications\GuestTicketConfirmationNotification;
 use JeffersonGoncalves\HelpDesk\Services\CommentService;
 use JeffersonGoncalves\HelpDesk\Services\GuestLimit;
@@ -131,6 +132,23 @@ it('gives the confirmation the page an application names for it', function () {
         ->and($mail->markdown)->toBeNull()
         ->and($mail->viewData['ticket']->is($notification->ticket))->toBeTrue()
         ->and($mail->subject)->toContain($notification->ticket->reference_number);
+});
+
+it('gives the reply the page an application names for it', function () {
+    $ticket = guestMail()->ticket;
+    $comment = $ticket->comments()->create(['body' => '<p>One &lt;b&gt;</p><p>Two</p><script>x</script>', 'type' => 'reply', 'is_internal' => false]);
+    $notification = new GuestReplyNotification($ticket, $comment);
+    expect($notification->toMail(new AnonymousNotifiable)->markdown)->not->toBeNull();
+
+    config(['help-desk.notifications.guest.reply_view' => 'mail.reply']);
+    $mail = $notification->toMail(new AnonymousNotifiable);
+
+    expect($mail->view)->toBe('mail.reply')
+        ->and($mail->markdown)->toBeNull()
+        ->and($mail->viewData['ticket']->is($ticket))->toBeTrue()
+        ->and($mail->viewData['comment']->is($comment))->toBeTrue()
+        ->and($mail->viewData['text'])->toBe("One <b>\n\nTwo")
+        ->and($mail->subject)->toContain($ticket->reference_number);
 });
 
 it('verifies nobody without a trusted server, unless the check is turned off', function () {
