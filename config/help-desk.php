@@ -323,10 +323,15 @@ return [
         | body, name a Blade view in "reply_view" or "confirmation_view"; the
         | subject stays a translation line. Both receive the $ticket, and the
         | reply also the $comment and its $text, plain text to be escaped.
+        |
+        | The files of a reply go along. "max_reply_attachments_size" is for a
+        | form to check before it sends: mail grows them by a third, and many
+        | mail servers refuse more than 25 MB.
         */
         'guest' => [
             'reply' => GuestReplyNotification::class,
             'reply_view' => null,
+            'max_reply_attachments_size' => 15360, // KB, all files together
             'confirmation' => GuestTicketConfirmationNotification::class,
             'confirmation_view' => null,
             // Whether they are told that their ticket changed status or closed.

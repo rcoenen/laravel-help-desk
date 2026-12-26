@@ -7,9 +7,11 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 use JeffersonGoncalves\HelpDesk\Concerns\MarksMailAsAutomated;
+use JeffersonGoncalves\HelpDesk\Events\GuestMailFailed;
 use JeffersonGoncalves\HelpDesk\Models\OutboundEmail;
 use JeffersonGoncalves\HelpDesk\Models\Ticket;
 use JeffersonGoncalves\HelpDesk\Notifications\Concerns\MailsGuestRequester;
+use Throwable;
 
 /**
  * Tells a requester without an account that their message arrived. Repeats
@@ -26,12 +28,17 @@ class GuestTicketConfirmationNotification extends Notification implements Should
     public function __construct(
         public readonly Ticket $ticket,
     ) {
-        $this->queue = config('help-desk.notifications.queue', 'default');
+        $this->prepareGuestMail();
     }
 
     public function via(object $notifiable): array
     {
         return ['mail'];
+    }
+
+    public function failed(Throwable $exception): void
+    {
+        GuestMailFailed::dispatch($this->ticket, OutboundEmail::KIND_CONFIRMATION);
     }
 
     public function toMail(object $notifiable): MailMessage

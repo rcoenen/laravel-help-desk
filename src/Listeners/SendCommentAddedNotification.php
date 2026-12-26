@@ -72,9 +72,8 @@ class SendCommentAddedNotification implements ShouldQueue
      */
     protected function mailsReplyText(Ticket $ticket, TicketComment $comment): bool
     {
-        return $ticket->isFromGuest()
-            && $comment->isReply()
+        return $comment->isReply()
             && ! $comment->isFromGuest()
-            && (bool) $ticket->department()->withTrashed()->first()?->reply_text_in_mail;
+            && $ticket->mailsReplies();
     }
 }

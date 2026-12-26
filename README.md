@@ -1171,6 +1171,7 @@ The package dispatches events that you can listen to in your application:
 | `InboundEmailRecovered` | The check found an email the webhook never announced |
 | `InboundEmailLocked` | The provider keeps back the content because the account was over its quota |
 | `InboundEmailFailed` | An email was retried as often as allowed and is still not processed |
+| `GuestMailFailed` | A mail to a requester without an account was retried as often as allowed and is not sent |
 | `InboundEmailMatchedHigherChannel` | A second copy of a reply arrived on a channel with a higher priority |
 
 ### Disabling Default Listeners
@@ -1393,7 +1394,7 @@ They can only read and answer by mail, which is set per department:
 | Column | Effect |
 |---|---|
 | `mail_from_address`, `mail_from_name` | Sender of every mail to a guest |
-| `reply_text_in_mail` | A staff reply is mailed with its text. Off by default, and never applies to a requester with an account |
+| `reply_text_in_mail` | A staff reply is mailed with its text and files. Off by default, and never applies to a requester with an account |
 | `accepts_guest_mail` | Says that mail to this department opens guest tickets. For your mail processing to read |
 | `daily_guest_limit` | Tickets one address may open a day, checked with `app(GuestLimit::class)->reached($department, $email)` in the transaction that opens the ticket |
 | `mail_confirmation` | `app(ConfirmationMailer::class)->sendFor($ticket)` confirms a new ticket, once. Call it yourself after checking the sender; no event does |
@@ -1405,7 +1406,9 @@ An answer only joins a ticket, and a new ticket is only confirmed, when the send
 
 A mail over the daily limit is held. `InboundEmail::held()` lists them, `InboundEmailService::heldCount()` counts them, and `InboundEmailService::release($inboundEmail)` opens one as a ticket after all.
 
-Replace the words through the translations, or with your own classes in `help-desk.notifications.guest`.
+Replace the words through the translations, the body with a view of your own, or the whole mail with your own classes, all in `help-desk.notifications.guest`.
+
+`$ticket->mailsReplies()` says whether a reply on this ticket goes by mail. A form that takes files for one should refuse more than `help-desk.notifications.guest.max_reply_attachments_size` together: the mail would not arrive.
 
 ## Artisan Commands
 

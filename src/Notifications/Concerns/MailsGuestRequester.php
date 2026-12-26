@@ -3,6 +3,7 @@
 namespace JeffersonGoncalves\HelpDesk\Notifications\Concerns;
 
 use Illuminate\Notifications\Messages\MailMessage;
+use JeffersonGoncalves\HelpDesk\Models\Department;
 use JeffersonGoncalves\HelpDesk\Models\OutboundEmail;
 use JeffersonGoncalves\HelpDesk\Models\TicketComment;
 use Symfony\Component\Mime\Email;
@@ -15,10 +16,35 @@ use Symfony\Component\Mime\Email;
 trait MailsGuestRequester
 {
     /**
-     * Kept on the notification so a retried job sends the same mail again
-     * instead of a second one.
+     * Set on the notification itself: a worker is often told to try a job once.
+     */
+    public int $tries = 4;
+
+    /**
+     * Set before the notification is queued, so a retried job sends the same
+     * mail again instead of a second one.
      */
     public ?string $messageId = null;
+
+    /** @return array<int, int> seconds before each next try */
+    public function backoff(): array
+    {
+        return [60, 300, 1800];
+    }
+
+    protected function prepareGuestMail(): void
+    {
+        $this->queue = config('help-desk.notifications.queue', 'default');
+
+        $this->messageId = OutboundEmail::newMessageId(
+            (string) ($this->guestMailDepartment()?->mail_from_address ?: config('mail.from.address'))
+        );
+    }
+
+    protected function guestMailDepartment(): ?Department
+    {
+        return $this->ticket->department()->withTrashed()->first();
+    }
 
     protected function isForGuest(object $notifiable): bool
     {
@@ -27,7 +53,7 @@ trait MailsGuestRequester
 
     protected function forGuest(MailMessage $message, string $kind, ?TicketComment $comment = null): MailMessage
     {
-        $department = $this->ticket->department()->withTrashed()->first();
+        $department = $this->guestMailDepartment();
 
         if (filled($department?->mail_from_address)) {
             $message->from($department->mail_from_address, $department->mail_from_name);

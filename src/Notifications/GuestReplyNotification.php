@@ -6,14 +6,18 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
+use Illuminate\Support\Facades\Storage;
+use JeffersonGoncalves\HelpDesk\Events\GuestMailFailed;
 use JeffersonGoncalves\HelpDesk\Mail\ReplyText;
 use JeffersonGoncalves\HelpDesk\Models\OutboundEmail;
 use JeffersonGoncalves\HelpDesk\Models\Ticket;
 use JeffersonGoncalves\HelpDesk\Models\TicketComment;
 use JeffersonGoncalves\HelpDesk\Notifications\Concerns\MailsGuestRequester;
+use RuntimeException;
+use Throwable;
 
 /**
- * A staff reply, with its text, to a requester without an account. Only used
+ * A staff reply, with its text and files, to a requester without an account. Only used
  * for a department with `reply_text_in_mail`. For a mail of your own, name a
  * Blade view in `help-desk.notifications.guest.reply_view`; it receives the
  * `$ticket`, the `$comment` and `$text`, the reply as plain text, which the
@@ -28,7 +32,7 @@ class GuestReplyNotification extends Notification implements ShouldQueue
         public readonly Ticket $ticket,
         public readonly TicketComment $comment,
     ) {
-        $this->queue = config('help-desk.notifications.queue', 'default');
+        $this->prepareGuestMail();
     }
 
     public function via(object $notifiable): array
@@ -37,18 +41,46 @@ class GuestReplyNotification extends Notification implements ShouldQueue
     }
 
     /**
-     * Checked again when the queue gets to it: this mail carries the text.
+     * Checked again when the queue gets to it: this mail carries the text, and
+     * the reply or its ticket may be deleted between two tries.
      */
     public function shouldSend(object $notifiable, string $channel): bool
     {
         return $this->comment->isReply()
             && ! $this->comment->isInternal()
+            && ! $this->comment->trashed()
+            && ! $this->ticket->trashed()
             && $this->isForGuest($notifiable);
+    }
+
+    public function failed(Throwable $exception): void
+    {
+        GuestMailFailed::dispatch($this->ticket, OutboundEmail::KIND_REPLY, $this->comment);
     }
 
     public function toMail(object $notifiable): MailMessage
     {
-        return $this->forGuest($this->message(), OutboundEmail::KIND_REPLY, $this->comment);
+        return $this->forGuest($this->withFiles($this->message()), OutboundEmail::KIND_REPLY, $this->comment);
+    }
+
+    /**
+     * The requester has nowhere else to get the files. One that is missing
+     * fails the mail, so that the queue tries again and reports it, instead of
+     * sending a reply that mentions a file it does not carry.
+     */
+    protected function withFiles(MailMessage $message): MailMessage
+    {
+        foreach ($this->comment->attachments()->orderBy('id')->get() as $attachment) {
+            $contents = Storage::disk($attachment->disk)->get($attachment->file_path);
+
+            if ($contents === null) {
+                throw new RuntimeException("The file of attachment [{$attachment->uuid}] is not on disk {$attachment->disk}.");
+            }
+
+            $message->attachData($contents, $attachment->file_name, ['mime' => $attachment->mime_type]);
+        }
+
+        return $message;
     }
 
     protected function message(): MailMessage

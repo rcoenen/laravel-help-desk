@@ -1,11 +1,15 @@
 <?php
 
 use Illuminate\Database\Query\Grammars\PostgresGrammar;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Notifications\SendQueuedNotifications;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Storage;
 use JeffersonGoncalves\HelpDesk\Enums\CommentType;
 use JeffersonGoncalves\HelpDesk\Enums\TicketStatus;
+use JeffersonGoncalves\HelpDesk\Events\GuestMailFailed;
 use JeffersonGoncalves\HelpDesk\Events\InboundEmailProcessed;
 use JeffersonGoncalves\HelpDesk\Events\InboundEmailReceived;
 use JeffersonGoncalves\HelpDesk\Exceptions\TicketNotFoundException;
@@ -149,6 +153,40 @@ it('gives the reply the page an application names for it', function () {
         ->and($mail->viewData['comment']->is($comment))->toBeTrue()
         ->and($mail->viewData['text'])->toBe("One <b>\n\nTwo")
         ->and($mail->subject)->toContain($ticket->reference_number);
+});
+
+it('sends the files of a reply along, and nothing when one is missing', function () {
+    Storage::fake('local');
+    $staff = TestUser::create(['name' => 'A', 'email' => 'a@example.org']);
+    $ticket = guestMail()->ticket;
+    $files = [UploadedFile::fake()->createWithContent('Price list.pdf', 'prices'), UploadedFile::fake()->createWithContent('map.txt', 'map')];
+    app(CommentService::class)->addNote($ticket, $staff, 'Between us', ['attachments' => [UploadedFile::fake()->create('secret.pdf')]]);
+    $comment = app(CommentService::class)->addReply($ticket, $staff, 'See the files', ['attachments' => $files]);
+    $notification = new GuestReplyNotification($ticket, $comment);
+
+    $sent = $notification->toMail(new AnonymousNotifiable)->rawAttachments;
+
+    expect($ticket->mailsReplies())->toBeTrue()
+        ->and(array_column($sent, 'name'))->toBe(['Price list.pdf', 'map.txt'])
+        ->and(array_column($sent, 'data'))->toBe(['prices', 'map']);
+
+    Storage::disk('local')->delete($comment->attachments->last()->file_path);
+
+    expect(fn () => $notification->toMail(new AnonymousNotifiable))->toThrow(RuntimeException::class);
+
+    // The queue tries it again as the same mail, and says so when it gives up.
+    $job = unserialize(serialize(new SendQueuedNotifications(new AnonymousNotifiable, $notification, ['mail'])));
+    Event::fake([GuestMailFailed::class]);
+    $job->failed(new RuntimeException('Disk trouble'));
+
+    expect([$job->tries, $job->backoff()])->toBe([4, [60, 300, 1800]])
+        ->and($job->notification->messageId)->toBe($notification->messageId)->toEndWith('>');
+    $jane = new AnonymousNotifiable;
+    $jane->route('mail', $ticket->requesterEmail());
+    expect($notification->shouldSend($jane, 'mail'))->toBeTrue();
+    $ticket->delete();
+    expect($notification->shouldSend($jane, 'mail'))->toBeFalse();
+    Event::assertDispatched(GuestMailFailed::class, fn (GuestMailFailed $event): bool => $event->comment->is($comment) && $event->ticket->is($ticket));
 });
 
 it('verifies nobody without a trusted server, unless the check is turned off', function () {

@@ -281,6 +281,16 @@ class Ticket extends Model
         return $this->user_type === null && filled($this->attributes['requester_email'] ?? null);
     }
 
+    /**
+     * Whether a staff reply goes to the requester in a mail, with its text and
+     * files, instead of a notice that there is one.
+     */
+    public function mailsReplies(): bool
+    {
+        return $this->isFromGuest()
+            && (bool) $this->department()->withTrashed()->first()?->reply_text_in_mail;
+    }
+
     public function isFromGuestWithEmail(?string $email): bool
     {
         return $this->isFromGuest()
