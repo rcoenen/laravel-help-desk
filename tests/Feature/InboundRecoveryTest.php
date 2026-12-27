@@ -330,6 +330,70 @@ it('retries a failed fetch until it gives up', function () {
     Event::assertDispatchedTimes(InboundEmailFailed::class, 1);
 });
 
+it('tries an email it gave up on again when asked, and drops one that was dealt with', function () {
+    config(['help-desk.email.inbound.recovery.max_attempts' => 0]);
+    FakeMailbox::add('a');
+    FakeMailbox::add('b', ['message_id' => '<two@example.com>', 'text' => 'Another text']);
+    FakeMailbox::$errors = ['a' => [500, []], 'b' => [500, []]];
+    arrive('a');
+    arrive('b');
+    $this->travel(2)->days();
+    $this->artisan('help-desk:recover-inbound')->assertSuccessful();
+
+    // Older by now than what the check itself looks back to.
+    $this->travel(28)->days();
+
+    $service = app(InboundEmailService::class);
+    [$a, $b] = InboundEmail::orderBy('id')->get()->all();
+    expect(InboundEmail::unfinished()->count())->toBe(2)
+        ->and($a->gave_up_at)->not->toBeNull()
+        ->and($service->dismiss($b))->toBeTrue()
+        ->and($service->retry($b))->toBeFalse()
+        ->and($service->retry($a))->toBeTrue();
+
+    FakeMailbox::$errors = [];
+    config(['help-desk.email.inbound.recovery.max_attempts' => 24]);
+    $this->artisan('help-desk:recover-inbound')->assertSuccessful();
+
+    expect(InboundEmail::unfinished()->count())->toBe(0)
+        ->and($a->fresh()->status)->toBe('processed')
+        ->and($b->fresh()->status)->toBe('ignored')
+        ->and(Ticket::count())->toBe(1);
+});
+
+it('does not let an email past the daily limit because someone tried it again', function () {
+    $failed = InboundEmail::create(['message_id' => '<six@example.com>', 'provider' => 'resend', 'provider_id' => 'six', 'to_addresses' => [], 'status' => 'failed', 'gave_up_at' => now()]);
+
+    expect(app(InboundEmailService::class)->retry($failed))->toBeTrue()
+        ->and($failed->released_at)->toBeNull();
+});
+
+it('gives up on a locked email once it is too old, and says so', function () {
+    Event::fake([InboundEmailFailed::class]);
+    FakeMailbox::add('a');
+    FakeMailbox::$errors = ['a' => [403, ['statusCode' => 403, 'name' => 'email_above_quota', 'message' => 'x']]];
+    arrive('a');
+
+    $this->travel(31)->days();
+    $this->artisan('help-desk:recover-inbound');
+
+    expect(InboundEmail::sole())->status->toBe('failed')->gave_up_at->not->toBeNull();
+    Event::assertDispatchedTimes(InboundEmailFailed::class, 1);
+});
+
+it('drops a waiting email that no check picks up any more, but not one that is planned', function () {
+    $waiting = fn (string $id, mixed $next) => InboundEmail::create(['message_id' => $id, 'provider' => 'resend', 'provider_id' => $id, 'to_addresses' => [], 'status' => 'pending', 'next_attempt_at' => $next]);
+    [$forgotten, $planned] = [$waiting('a', null), $waiting('b', now()->addDays(32))];
+    $service = app(InboundEmailService::class);
+
+    // It may still be under way.
+    expect($service->dismiss($forgotten))->toBeFalse();
+
+    $this->travel(31)->days();
+    expect($service->dismiss($forgotten))->toBeTrue()
+        ->and($service->dismiss($planned))->toBeFalse();
+});
+
 it('waits for the content of an email over the quota', function () {
     Event::fake([InboundEmailLocked::class]);
     FakeMailbox::add('a');

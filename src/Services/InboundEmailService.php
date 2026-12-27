@@ -153,6 +153,48 @@ class InboundEmailService
     }
 
     /**
+     * Put a failed email, or a step that was given up on, back in line: the
+     * next check tries it as if it were new, however old it is. False when
+     * there is nothing to try, for example because a colleague was first.
+     */
+    public function retry(InboundEmail $inboundEmail): bool
+    {
+        $again = ['gave_up_at' => null, 'attempts' => 0, 'next_attempt_at' => now()];
+
+        $updated = InboundEmail::whereKey($inboundEmail->id)
+            ->where(fn (Builder $query) => $query
+                ->where('status', 'failed')
+                // Never planned, so no check picks it up by itself any more.
+                ->orWhere(fn (Builder $query) => $query->where('status', 'pending')->whereNull('next_attempt_at')))
+            ->update(['status' => 'pending'] + $again)
+            ?: InboundEmail::whereKey($inboundEmail->id)->processed()->whereNotNull('follow_up')->whereNotNull('gave_up_at')->update($again);
+
+        $inboundEmail->refresh();
+
+        return $updated > 0;
+    }
+
+    /**
+     * Take an email off the list of unfinished ones: someone dealt with it in
+     * another way. It is not tried again and goes at the end of the retention.
+     * One that is planned for another try is left alone: it may be under way.
+     */
+    public function dismiss(InboundEmail $inboundEmail): bool
+    {
+        $updated = InboundEmail::whereKey($inboundEmail->id)
+            ->where(fn (Builder $query) => $query
+                ->whereIn('status', ['held', 'locked', 'failed'])
+                ->orWhere(fn (Builder $query) => $query
+                    ->where('status', 'pending')->whereNull('next_attempt_at')->where('created_at', '<', now()->subHour())))
+            ->update(['status' => 'ignored', 'processed_at' => now()])
+            ?: InboundEmail::whereKey($inboundEmail->id)->processed()->whereNotNull('gave_up_at')->update(['follow_up' => null]);
+
+        $inboundEmail->refresh();
+
+        return $updated > 0;
+    }
+
+    /**
      * When to try again after so many retries: the pause doubles, up to a day.
      */
     public function nextAttemptAt(int $attempts): Carbon

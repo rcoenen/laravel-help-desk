@@ -171,6 +171,9 @@ class InboundRecoveryService
     {
         $this->waiting()
             ->whereNotNull('next_attempt_at')
+            // None yet means that someone put it back in line: it gets its try, however old it is.
+            // A locked one never counts its tries.
+            ->where(fn (Builder $query) => $query->where('attempts', '>', 0)->orWhere('status', 'locked'))
             ->where('received_at', '<', $this->lookbackStart())
             ->get()
             ->each(fn (InboundEmail $row) => $this->giveUp($row));
@@ -178,7 +181,8 @@ class InboundRecoveryService
 
     protected function giveUp(InboundEmail $row): void
     {
-        $given = $this->waiting()->whereKey($row->id)->update(['status' => 'failed', 'gave_up_at' => now()]);
+        // On the old values, so a row someone just put back in line is left alone.
+        $given = $this->waiting()->whereKey($row->id)->where('attempts', $row->attempts)->update(['status' => 'failed', 'gave_up_at' => now()]);
 
         if ($given > 0 && $fresh = $row->fresh()) {
             event(new InboundEmailFailed($fresh));

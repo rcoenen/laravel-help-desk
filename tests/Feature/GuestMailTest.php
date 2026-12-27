@@ -100,6 +100,19 @@ it('adds an answer from the address our mail went to, without the quoted text, a
         ->and(Ticket::count())->toBe(1);
 });
 
+it('leaves a closed ticket closed when the answer is automatic', function () {
+    $ticket = guestMail()->ticket;
+    app(TicketService::class)->close($ticket);
+
+    $row = guestMail([
+        'in_reply_to' => ourMail($ticket),
+        'headers' => ['authentication-results' => 'mx.example.net; dkim=pass header.d=example.com', 'auto-submitted' => 'auto-replied'],
+    ]);
+
+    expect($row->comment->ticket_id)->toBe($ticket->id)
+        ->and($ticket->fresh()->status)->toBe(TicketStatus::Closed);
+});
+
 it('gives any other answer a ticket of its own, with a private note', function (array $overrides) {
     $ticket = guestMail()->ticket;
 

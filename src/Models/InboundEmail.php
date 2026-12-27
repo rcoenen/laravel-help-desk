@@ -182,6 +182,20 @@ class InboundEmail extends Model
         return $query->where('status', 'held');
     }
 
+    /**
+     * Every email someone may have to look at: held, locked, failed, still
+     * waiting after an hour, or processed with a step that was given up on.
+     *
+     * @param  Builder<static>  $query
+     */
+    public function scopeUnfinished(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $query) => $query
+            ->whereIn('status', ['held', 'locked', 'failed'])
+            ->orWhere(fn (Builder $query) => $query->where('status', 'pending')->where('created_at', '<', now()->subHour()))
+            ->orWhere(fn (Builder $query) => $query->where('status', 'processed')->whereNotNull('follow_up')->whereNotNull('gave_up_at')));
+    }
+
     public function markProcessed(?int $ticketId = null, ?int $commentId = null): void
     {
         $this->update([
