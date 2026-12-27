@@ -71,13 +71,15 @@ class NotifyOperatorsOfTicketActivity implements ShouldQueue
         if ($ticket->isAssigned()) {
             $assignee = $ticket->resolvedAssignedTo();
 
-            if ($assignee === null
-                || in_array($assignee->getMorphClass().':'.$assignee->getKey(), $except, true)
-                || ($department !== null && $department->operatorOptedOutOfEmail($assignee))) {
+            if ($assignee === null || in_array($assignee->getMorphClass().':'.$assignee->getKey(), $except, true)) {
                 return [];
             }
 
-            return [$assignee];
+            // An assignee who turned email off is passed over for those who
+            // did not, so that the reply does not go unnoticed.
+            if ($department === null || ! $department->operatorOptedOutOfEmail($assignee)) {
+                return [$assignee];
+            }
         }
 
         return $department?->operatorsToNotify($except) ?? [];

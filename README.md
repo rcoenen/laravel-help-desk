@@ -1194,7 +1194,7 @@ Notifications are sent automatically when events occur (configurable via `notifi
 | Ticket created | Requester; and the assigned operator, or every operator of the department |
 | Requester replies | Assigned operator, or every operator of the department (watchers get the comment notification instead) |
 | Operator replies | Requester and watchers |
-| Ticket assigned | The assigned operator |
+| Ticket assigned | The assigned operator, unless they took it themselves |
 | Status changed | Requester (a close sends the closed notification instead) |
 | Ticket closed | Requester |
 
@@ -1203,6 +1203,8 @@ Each operator can turn the operator emails off per department through the `email
 ```php
 $operator->helpDeskDepartments()->updateExistingPivot($departmentId, ['email_notifications' => false]);
 ```
+
+A reply on a ticket of an operator who turned them off goes to the operators of the department who did not.
 
 Every notification's button links to the app home until you tell it where tickets live. Register a resolver in a service provider's `boot()`. `$forOperator` is true for anyone other than the requester:
 

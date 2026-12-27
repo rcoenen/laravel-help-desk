@@ -3,6 +3,7 @@
 namespace JeffersonGoncalves\HelpDesk\Listeners;
 
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Database\Eloquent\Model;
 use JeffersonGoncalves\HelpDesk\Events\TicketAssigned;
 use JeffersonGoncalves\HelpDesk\Notifications\TicketAssignedNotification;
 
@@ -19,8 +20,21 @@ class SendTicketAssignedNotification implements ShouldQueue
 
         $assignedTo = $event->assignedTo;
 
+        // Whoever takes a ticket themselves already knows.
+        if ($this->isSame($assignedTo, $event->assignedBy)) {
+            return;
+        }
+
         if (method_exists($assignedTo, 'notify')) {
             $assignedTo->notify(new TicketAssignedNotification($event->ticket));
         }
+    }
+
+    private function isSame(object $assignedTo, ?object $assignedBy): bool
+    {
+        return $assignedTo instanceof Model
+            && $assignedBy instanceof Model
+            && $assignedTo->getMorphClass() === $assignedBy->getMorphClass()
+            && $assignedTo->getKey() === $assignedBy->getKey();
     }
 }

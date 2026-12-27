@@ -3,10 +3,12 @@
 use Illuminate\Support\Facades\Notification;
 use JeffersonGoncalves\HelpDesk\Enums\TicketStatus;
 use JeffersonGoncalves\HelpDesk\Events\CommentAdded;
+use JeffersonGoncalves\HelpDesk\Events\TicketAssigned;
 use JeffersonGoncalves\HelpDesk\Events\TicketClosed;
 use JeffersonGoncalves\HelpDesk\Events\TicketCreated;
 use JeffersonGoncalves\HelpDesk\Events\TicketStatusChanged;
 use JeffersonGoncalves\HelpDesk\Listeners\NotifyOperatorsOfTicketActivity;
+use JeffersonGoncalves\HelpDesk\Listeners\SendTicketAssignedNotification;
 use JeffersonGoncalves\HelpDesk\Listeners\SendTicketClosedNotification;
 use JeffersonGoncalves\HelpDesk\Listeners\SendTicketStatusChangedNotification;
 use JeffersonGoncalves\HelpDesk\Models\Department;
@@ -14,6 +16,7 @@ use JeffersonGoncalves\HelpDesk\Models\Ticket;
 use JeffersonGoncalves\HelpDesk\Models\TicketComment;
 use JeffersonGoncalves\HelpDesk\Models\TicketWatcher;
 use JeffersonGoncalves\HelpDesk\Notifications\OperatorTicketActivityNotification;
+use JeffersonGoncalves\HelpDesk\Notifications\TicketAssignedNotification;
 use JeffersonGoncalves\HelpDesk\Notifications\TicketClosedNotification;
 use JeffersonGoncalves\HelpDesk\Notifications\TicketStatusChangedNotification;
 use JeffersonGoncalves\HelpDesk\Tests\TestUser;
@@ -78,13 +81,14 @@ it('emails only the assignee once the ticket is assigned', function () {
     Notification::assertNotSentTo($this->bob, OperatorTicketActivityNotification::class);
 });
 
-it('respects the assignee opting out', function () {
+it('passes over an assignee who opted out, for the operators who did not', function () {
     $this->alice->helpDeskDepartments()->updateExistingPivot($this->department->id, ['email_notifications' => false]);
     $this->ticket->update(['assigned_to_type' => $this->alice->getMorphClass(), 'assigned_to_id' => $this->alice->id]);
 
-    (new NotifyOperatorsOfTicketActivity)->handle(new TicketCreated($this->ticket));
+    (new NotifyOperatorsOfTicketActivity)->handle(new CommentAdded($this->ticket, commentBy($this->ticket, $this->requester)));
 
-    Notification::assertNothingSent();
+    Notification::assertSentTo($this->bob, OperatorTicketActivityNotification::class);
+    Notification::assertNotSentTo($this->alice, OperatorTicketActivityNotification::class);
 });
 
 it('ignores operator, internal and watcher-covered comments', function () {
@@ -154,4 +158,15 @@ it('renders the operator email', function () {
 
     expect($mail->subject)->toContain($this->ticket->reference_number)
         ->and($mail->introLines[0])->toContain('Jane');
+});
+
+it('emails an operator who is given a ticket, not one who takes it', function () {
+    $listener = new SendTicketAssignedNotification;
+
+    $listener->handle(new TicketAssigned($this->ticket, $this->alice, $this->alice));
+    Notification::assertNothingSent();
+
+    $listener->handle(new TicketAssigned($this->ticket, $this->alice, $this->bob));
+    $listener->handle(new TicketAssigned($this->ticket, $this->bob));
+    Notification::assertSentTo([$this->alice, $this->bob], TicketAssignedNotification::class);
 });
