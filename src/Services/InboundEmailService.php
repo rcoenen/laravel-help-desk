@@ -272,13 +272,14 @@ class InboundEmailService
         $listed = now()->subDays((int) config('help-desk.email.inbound.recovery.lookback_days', 29) + 1);
         $count = 0;
 
-        // Not while something still has to happen after processing. An email
-        // that came in but was given up on is kept as long, counted from that
-        // moment. Without a provider it came with its content.
+        // Not a held email: it is on no ticket and waits for someone. Not while
+        // something still has to happen after processing either. What was given
+        // up on is kept as long, counted from that moment. Without a provider
+        // it came with its content.
         $done = fn (array $statuses): Closure => fn (Builder $query) => $query
             ->where(fn (Builder $query) => $query
                 ->whereIn('status', $statuses)
-                ->where(fn (Builder $query) => $query->whereNull('follow_up')->orWhereNotNull('gave_up_at')))
+                ->where(fn (Builder $query) => $query->whereNull('follow_up')->orWhere('gave_up_at', '<', $before)))
             ->orWhere(fn (Builder $query) => $query
                 ->where('status', 'failed')
                 ->where(fn (Builder $query) => $query->whereNotNull('fetched_at')->orWhereNull('provider'))
@@ -287,7 +288,7 @@ class InboundEmailService
         InboundEmail::where('created_at', '<', $before)
             ->where('created_at', '>=', $listed)
             ->whereNotNull('provider')
-            ->where($done(['processed', 'ignored', 'held']))
+            ->where($done(['processed', 'ignored']))
             ->eachById(function (InboundEmail $row) use (&$count): void {
                 $this->erase($row, $row->status);
                 $count += (int) $row->isErased();
@@ -295,7 +296,7 @@ class InboundEmailService
 
         InboundEmail::where('created_at', '<', $before)
             ->where(fn ($query) => $query->whereNull('provider')->orWhere('created_at', '<', $listed))
-            ->where($done(['processed', 'ignored', 'held', 'erased']))
+            ->where($done(['processed', 'ignored', 'erased']))
             ->eachById(function (InboundEmail $row) use (&$count): void {
                 $count += (int) $this->deleteWithFiles($row);
             });
@@ -317,7 +318,7 @@ class InboundEmailService
         return $inboundEmail->getConnection()->transaction(function () use ($inboundEmail): bool {
             $row = InboundEmail::query()->lockForUpdate()->find($inboundEmail->id);
 
-            // A held email can be released in the meantime.
+            // It can be tried again or released in the meantime.
             if (! $row || $row->status !== $inboundEmail->status) {
                 return false;
             }

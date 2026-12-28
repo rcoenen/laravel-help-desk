@@ -507,3 +507,29 @@ it('deletes the files of emails without a ticket at the end of the retention', f
 
     expect($disk->allFiles())->toBe([]);
 });
+
+it('keeps what still waits for someone, however old it is', function () {
+    $mail = fn (string $id, array $with): InboundEmail => InboundEmail::create([
+        'message_id' => "<{$id}@example.com>", 'provider' => 'resend', 'provider_id' => $id,
+        'to_addresses' => [], 'text_body' => 'Hello', 'fetched_at' => now(), ...$with,
+    ]);
+
+    $held = $mail('held', ['status' => 'held']);
+    $step = $mail('step', ['status' => 'processed', 'follow_up' => ['event' => 'processed']]);
+    $done = $mail('done', ['status' => 'processed']);
+
+    // The step was given up on long after the email came in.
+    $this->travel(35)->days();
+    $step->forceFill(['gave_up_at' => now()])->save();
+    $this->artisan('help-desk:clean-emails')->assertSuccessful();
+
+    expect(InboundEmail::unfinished()->pluck('id')->all())->toBe([$held->id, $step->id])
+        ->and($held->fresh()->text_body)->toBe('Hello')
+        ->and(InboundEmail::find($done->id))->toBeNull();
+
+    app(InboundEmailService::class)->dismiss($held);
+    $this->travel(31)->days();
+    $this->artisan('help-desk:clean-emails')->assertSuccessful();
+
+    expect(InboundEmail::count())->toBe(0);
+});
