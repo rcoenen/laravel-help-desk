@@ -202,8 +202,9 @@ class ProcessInboundEmail implements ShouldQueue
                 'email_message_id' => $inboundEmail->message_id,
             ]);
 
-            // An out-of-office reply is kept, but asks for nothing.
-            if (! $this->isAutomatic($inboundEmail) && ! $ticket->isOpen() && $ticket->status->canTransitionTo(TicketStatus::Open)) {
+            // An automatic one too: help desks mark what a person typed the same
+            // way, and nobody looks at a closed ticket.
+            if (! $ticket->isOpen() && $ticket->status->canTransitionTo(TicketStatus::Open)) {
                 $this->ticketService->reopen($ticket);
             }
 
