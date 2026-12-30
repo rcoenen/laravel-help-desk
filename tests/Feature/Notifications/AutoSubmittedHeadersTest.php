@@ -115,7 +115,7 @@ it('marks every package notification as automated mail', function () {
                 expect($headers->get('Auto-Submitted')?->getBodyAsString())
                     ->toBe('auto-generated', "Missing or wrong Auto-Submitted header on {$context}")
                     ->and($headers->get('X-Auto-Response-Suppress')?->getBodyAsString())
-                    ->toBe('All', "Missing or wrong X-Auto-Response-Suppress header on {$context}");
+                    ->toBe('OOF, AutoReply', "Missing or wrong X-Auto-Response-Suppress header on {$context}");
             }
         }
     } finally {

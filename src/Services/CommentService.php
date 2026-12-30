@@ -3,7 +3,6 @@
 namespace JeffersonGoncalves\HelpDesk\Services;
 
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use JeffersonGoncalves\HelpDesk\Contracts\CommentRepository;
@@ -73,7 +72,7 @@ class CommentService implements CommentRepository
 
     public function addSystemComment(Ticket $ticket, string $body, array $options = []): TicketComment
     {
-        return DB::transaction(function () use ($ticket, $body, $options) {
+        return $ticket->getConnection()->transaction(function () use ($ticket, $body, $options) {
             $comment = $ticket->comments()->create([
                 'author_type' => null,
                 'author_id' => null,
@@ -90,7 +89,7 @@ class CommentService implements CommentRepository
 
     public function addComment(Ticket $ticket, Model $author, string $body, CommentType $type, array $options = []): TicketComment
     {
-        return $ticket->getConnection()->transaction(function () use ($ticket, $author, $body, $type, $options) {
+        return $ticket->runInTransaction(function () use ($ticket, $author, $body, $type, $options) {
             $current = $ticket->lockedCopy();
 
             if (! ($options['is_internal'] ?? false) && ! $current->canBeAnsweredBy($author)) {

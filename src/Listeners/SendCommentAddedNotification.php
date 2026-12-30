@@ -2,7 +2,7 @@
 
 namespace JeffersonGoncalves\HelpDesk\Listeners;
 
-use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Contracts\Queue\ShouldQueueAfterCommit;
 use Illuminate\Database\Eloquent\Model;
 use JeffersonGoncalves\HelpDesk\Events\CommentAdded;
 use JeffersonGoncalves\HelpDesk\Models\Ticket;
@@ -11,13 +11,8 @@ use JeffersonGoncalves\HelpDesk\Models\TicketWatcher;
 use JeffersonGoncalves\HelpDesk\Notifications\GuestReplyNotification;
 use JeffersonGoncalves\HelpDesk\Notifications\NewCommentNotification;
 
-class SendCommentAddedNotification implements ShouldQueue
+class SendCommentAddedNotification implements ShouldQueueAfterCommit
 {
-    /**
-     * A worker that is faster than the transaction would not find the comment.
-     */
-    public bool $afterCommit = true;
-
     public function handle(CommentAdded $event): void
     {
         if ($event->comment->is_internal) {

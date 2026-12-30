@@ -2,16 +2,13 @@
 
 namespace JeffersonGoncalves\HelpDesk\Listeners;
 
-use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Contracts\Queue\ShouldQueueAfterCommit;
 use JeffersonGoncalves\HelpDesk\Enums\TicketStatus;
 use JeffersonGoncalves\HelpDesk\Events\TicketStatusChanged;
 use JeffersonGoncalves\HelpDesk\Notifications\TicketStatusChangedNotification;
 
-class SendTicketStatusChangedNotification implements ShouldQueue
+class SendTicketStatusChangedNotification implements ShouldQueueAfterCommit
 {
-    /** Nothing is mailed about a ticket whose transaction is rolled back. */
-    public bool $afterCommit = true;
-
     public function handle(TicketStatusChanged $event): void
     {
         if (! config('help-desk.notifications.notify_on.ticket_status_changed', true)) {

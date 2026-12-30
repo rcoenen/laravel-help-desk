@@ -4,7 +4,6 @@ namespace JeffersonGoncalves\HelpDesk\Services;
 
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use JeffersonGoncalves\HelpDesk\Contracts\TicketRepository;
@@ -76,13 +75,14 @@ class TicketService implements TicketRepository
             throw new InvalidArgumentException('The [about] value must be an Eloquent model or null.');
         }
 
-        return DB::transaction(function () use ($data, $snapshot, $requester, $hasAbout, $about) {
+        $ticket = new Ticket;
+
+        return $ticket->runInTransaction(function () use ($ticket, $data, $snapshot, $requester, $hasAbout, $about) {
             // Not a column: the package has no companies table, so the label
             // travels in metadata the way the requester's name does.
             $companyName = $data['company_name'] ?? null;
             unset($data['company_name']);
 
-            $ticket = new Ticket;
             $ticket->fill($data);
             $ticket->fill($requester);
 
@@ -113,7 +113,7 @@ class TicketService implements TicketRepository
 
     public function update(Ticket $ticket, array $data, ?Model $performer = null): Ticket
     {
-        return DB::transaction(function () use ($ticket, $data, $performer) {
+        return $ticket->runInTransaction(function () use ($ticket, $data, $performer) {
             if (isset($data['status'])) {
                 $newStatus = $data['status'] instanceof TicketStatus
                     ? $data['status']

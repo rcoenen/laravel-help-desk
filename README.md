@@ -1187,14 +1187,14 @@ If you want to handle events yourself:
 
 ### Outbound Notifications
 
-Notifications are sent automatically when events occur (configurable via `notifications.notify_on`). Email threading is supported via `Message-ID`, `In-Reply-To`, and `References` headers.
+Notifications are sent automatically when events occur (configurable via `notifications.notify_on`). They wait for the surrounding database transaction to commit, so a rolled back change sends nothing. With transactions open on more than one connection, Laravel waits for the one that was opened last. With the `sync` queue, a notification that throws after the commit keeps the ones behind it from being sent. Email threading is supported via `Message-ID`, `In-Reply-To`, and `References` headers. The emails carry `Auto-Submitted` and `X-Auto-Response-Suppress` headers, so an out-of-office should not answer them.
 
 | Event | Recipients |
 |-------|------------|
 | Ticket created | Requester; and the assigned operator, or every operator of the department |
 | Requester replies | Assigned operator, or every operator of the department (watchers get the comment notification instead) |
 | Operator replies | Requester and watchers |
-| Ticket assigned | The assigned operator, unless they took it themselves |
+| Ticket assigned | The assigned operator, unless they assigned it to themselves |
 | Status changed | Requester (a close sends the closed notification instead) |
 | Ticket closed | Requester |
 
@@ -1375,7 +1375,7 @@ When an inbound email is received, the package resolves it to an existing ticket
 2. `References` header
 3. Subject line reference number (e.g., `HD-00001`), unless `help-desk.email.inbound.match_subject_reference` is off
 
-If no match is found, a new ticket is created. A ticket of a requester without an account is only matched when the sender is that requester.
+The headers match an earlier inbound email, or a notification of the ticket when `help-desk.email.threading_enabled` is on. If no match is found, a new ticket is created. A ticket of a requester without an account is only matched when the sender is that requester.
 
 ### Requesters Without an Account
 
@@ -1411,6 +1411,12 @@ A mail over the daily limit is held. `InboundEmail::held()` lists them, `Inbound
 Replace the words through the translations, the body with a view of your own, or the whole mail with your own classes, all in `help-desk.notifications.guest`.
 
 `$ticket->mailsReplies()` says whether a reply on this ticket goes by mail. A form that takes files for one should refuse more than `help-desk.notifications.guest.max_reply_attachments_size` together: the mail would not arrive. To keep files out of the mailed replies of a department, name its slug in `help-desk.notifications.guest.departments_without_reply_files`; `$ticket->repliesTakeFiles()` tells the form.
+
+The earlier message below a reply is left out when the mail client marks it with `>`, an "On ... wrote:" line or "Original Message". When the sender answers below or between lines marked with `>`, everything up to the last answer is kept.
+
+### Automatic Replies
+
+An automatic email, such as an out-of-office, is processed like any other: help desks mark what a person typed the same way. The mark only decides that nothing is sent back: such an email gets no confirmation.
 
 ## Artisan Commands
 

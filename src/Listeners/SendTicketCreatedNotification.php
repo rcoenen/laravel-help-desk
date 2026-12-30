@@ -2,15 +2,12 @@
 
 namespace JeffersonGoncalves\HelpDesk\Listeners;
 
-use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Contracts\Queue\ShouldQueueAfterCommit;
 use JeffersonGoncalves\HelpDesk\Events\TicketCreated;
 use JeffersonGoncalves\HelpDesk\Notifications\TicketCreatedNotification;
 
-class SendTicketCreatedNotification implements ShouldQueue
+class SendTicketCreatedNotification implements ShouldQueueAfterCommit
 {
-    /** Nothing is mailed about a ticket whose transaction is rolled back. */
-    public bool $afterCommit = true;
-
     public function handle(TicketCreated $event): void
     {
         if (! config('help-desk.notifications.notify_on.ticket_created', true)) {

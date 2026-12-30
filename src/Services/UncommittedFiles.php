@@ -7,6 +7,7 @@ use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Support\Facades\Storage;
+use JeffersonGoncalves\HelpDesk\Models\TicketAttachment;
 use Throwable;
 
 /**
@@ -67,6 +68,16 @@ class UncommittedFiles
         $level = $event->connection->transactionLevel();
 
         foreach ($this->take($event->connectionName, $level) as $file) {
+            // The same upload stored twice has one path. When the first one was
+            // saved, the file stays for as long as that is.
+            if ($this->isAttached($file)) {
+                if ($level > 0) {
+                    $this->files[] = ['level' => $level] + $file;
+                }
+
+                continue;
+            }
+
             $left = 1;
 
             // Nothing may be thrown here: it would hide why it rolled back.
@@ -83,6 +94,20 @@ class UncommittedFiles
                 $this->files[] = ['level' => $level] + $file;
             }
         }
+    }
+
+    /**
+     * Not asked of a read replica, which can lag. When there is no answer the
+     * file counts as used: one too many can still be erased, one lost is gone.
+     *
+     * @param  array{connection: string, level: int, disk: string, path: string}  $file
+     */
+    protected function isAttached(array $file): bool
+    {
+        return rescue(fn (): bool => TicketAttachment::on($file['connection'])->useWritePdo()
+            ->where('disk', $file['disk'])
+            ->where('file_path', $file['path'])
+            ->exists(), true);
     }
 
     /**

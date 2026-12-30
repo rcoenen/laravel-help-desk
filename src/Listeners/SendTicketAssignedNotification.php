@@ -2,16 +2,12 @@
 
 namespace JeffersonGoncalves\HelpDesk\Listeners;
 
-use Illuminate\Contracts\Queue\ShouldQueue;
-use Illuminate\Database\Eloquent\Model;
+use Illuminate\Contracts\Queue\ShouldQueueAfterCommit;
 use JeffersonGoncalves\HelpDesk\Events\TicketAssigned;
 use JeffersonGoncalves\HelpDesk\Notifications\TicketAssignedNotification;
 
-class SendTicketAssignedNotification implements ShouldQueue
+class SendTicketAssignedNotification implements ShouldQueueAfterCommit
 {
-    /** Nothing is mailed about a ticket whose transaction is rolled back. */
-    public bool $afterCommit = true;
-
     public function handle(TicketAssigned $event): void
     {
         if (! config('help-desk.notifications.notify_on.ticket_assigned', true)) {
@@ -19,22 +15,17 @@ class SendTicketAssignedNotification implements ShouldQueue
         }
 
         $assignedTo = $event->assignedTo;
+        $assignedBy = $event->assignedBy;
 
         // Whoever takes a ticket themselves already knows.
-        if ($this->isSame($assignedTo, $event->assignedBy)) {
+        if ($assignedBy !== null
+            && $assignedBy->getMorphClass() === $assignedTo->getMorphClass()
+            && $assignedBy->getKey() === $assignedTo->getKey()) {
             return;
         }
 
         if (method_exists($assignedTo, 'notify')) {
             $assignedTo->notify(new TicketAssignedNotification($event->ticket));
         }
-    }
-
-    private function isSame(object $assignedTo, ?object $assignedBy): bool
-    {
-        return $assignedTo instanceof Model
-            && $assignedBy instanceof Model
-            && $assignedTo->getMorphClass() === $assignedBy->getMorphClass()
-            && $assignedTo->getKey() === $assignedBy->getKey();
     }
 }

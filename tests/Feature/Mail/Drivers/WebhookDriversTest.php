@@ -1,12 +1,42 @@
 <?php
 
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
+use JeffersonGoncalves\HelpDesk\Http\Controllers\MailgunWebhookController;
+use JeffersonGoncalves\HelpDesk\Http\Controllers\PostmarkWebhookController;
+use JeffersonGoncalves\HelpDesk\Http\Controllers\SendGridWebhookController;
 use JeffersonGoncalves\HelpDesk\Mail\Drivers\MailgunDriver;
 use JeffersonGoncalves\HelpDesk\Mail\Drivers\PostmarkDriver;
 use JeffersonGoncalves\HelpDesk\Mail\Drivers\ResendDriver;
 use JeffersonGoncalves\HelpDesk\Mail\Drivers\SendGridDriver;
 use JeffersonGoncalves\HelpDesk\Mail\SenderCheck;
 use JeffersonGoncalves\HelpDesk\Mail\SenderCheckResult;
+use JeffersonGoncalves\HelpDesk\Models\InboundEmail;
+
+it('keeps the mark of an automatic email that comes in through a webhook', function (string $controller, array $payload) {
+    app($controller)(Request::create('/', 'POST', $payload));
+
+    expect(InboundEmail::sole())
+        ->status->toBe('pending')
+        ->headers->toBe(['auto-submitted' => 'auto-replied']);
+})->with([
+    'mailgun, form post' => [MailgunWebhookController::class, [
+        'sender' => 'jane@example.com',
+        'message-headers' => json_encode([['Subject', 'Away'], ['Auto-Submitted', 'auto-replied']]),
+    ]],
+    'mailgun, json post' => [MailgunWebhookController::class, [
+        'sender' => 'jane@example.com',
+        'message-headers' => [['Auto-Submitted', 'auto-replied']],
+    ]],
+    'sendgrid' => [SendGridWebhookController::class, [
+        'from' => 'jane@example.com',
+        'headers' => "Message-ID: <a@sg>\nAuto-Submitted: auto-replied\nSubject: Away",
+    ]],
+    'postmark' => [PostmarkWebhookController::class, [
+        'From' => 'jane@example.com',
+        'Headers' => [['Name' => 'Auto-Submitted', 'Value' => 'auto-replied']],
+    ]],
+]);
 
 it('parses a mailgun webhook payload', function () {
     $parsed = (new MailgunDriver)->parseWebhookPayload([

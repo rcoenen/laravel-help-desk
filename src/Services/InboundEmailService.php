@@ -38,6 +38,11 @@ class InboundEmailService
             return $existing;
         }
 
+        // Not a column: kept as the header it is, which decides what we send.
+        if (filled($autoSubmitted = Arr::pull($data, 'auto_submitted'))) {
+            $data['headers'] ??= ['auto-submitted' => $autoSubmitted];
+        }
+
         $inboundEmail = InboundEmail::createOrFirst(
             ['provider_id' => $data['provider_id'] ?? $this->idFromMessageId($data['message_id'])],
             $data + [
