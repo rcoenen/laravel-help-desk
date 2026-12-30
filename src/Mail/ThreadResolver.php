@@ -12,7 +12,7 @@ class ThreadResolver
     {
         // 1. Try matching via In-Reply-To header
         if (! empty($parsedEmail['in_reply_to'])) {
-            $ticket = $this->findByEmailMessageId($parsedEmail['in_reply_to']);
+            $ticket = $this->findByEmailMessageId($parsedEmail['in_reply_to'], $parsedEmail['from_address'] ?? null);
             if ($ticket && $this->maySenderJoin($ticket, $parsedEmail)) {
                 return $ticket;
             }
@@ -25,7 +25,7 @@ class ThreadResolver
                 : $parsedEmail['references'];
 
             foreach (array_reverse($references) as $reference) {
-                $ticket = $this->findByEmailMessageId(trim($reference));
+                $ticket = $this->findByEmailMessageId(trim($reference), $parsedEmail['from_address'] ?? null);
                 if ($ticket && $this->maySenderJoin($ticket, $parsedEmail)) {
                     return $ticket;
                 }
@@ -109,7 +109,7 @@ class ThreadResolver
             || $ticket->isFromGuestWithEmail($parsedEmail['from_address'] ?? null);
     }
 
-    protected function findByEmailMessageId(string $messageId): ?Ticket
+    protected function findByEmailMessageId(string $messageId, ?string $from): ?Ticket
     {
         // Check tickets
         $ticket = Ticket::where('email_message_id', $messageId)->first();
@@ -123,9 +123,14 @@ class ThreadResolver
             return $comment->ticket;
         }
 
-        // The Message-ID of a notification: the ticket's uuid and a suffix
+        // The Message-ID of a notification: the ticket's uuid and a suffix.
+        // Only for the requester: staff get notifications too, and their
+        // out-of-office would become a reply that the requester sees.
         if (preg_match('/^<?([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})-/i', trim($messageId), $matches)) {
-            return Ticket::where('uuid', strtolower($matches[1]))->first();
+            $ticket = Ticket::where('uuid', strtolower($matches[1]))->first();
+            $requester = $ticket?->requesterEmail();
+
+            return filled($requester) && mb_strtolower(trim((string) $from)) === mb_strtolower($requester) ? $ticket : null;
         }
 
         return null;

@@ -1375,7 +1375,7 @@ When an inbound email is received, the package resolves it to an existing ticket
 2. `References` header
 3. Subject line reference number (e.g., `HD-00001`), unless `help-desk.email.inbound.match_subject_reference` is off
 
-The headers match an earlier inbound email, or a notification of the ticket when `help-desk.email.threading_enabled` is on. If no match is found, a new ticket is created. A ticket of a requester without an account is only matched when the sender is that requester.
+The headers match an earlier inbound email, or, when it comes from the requester, a notification of the ticket when `help-desk.email.threading_enabled` is on. If no match is found, a new ticket is created. A ticket of a requester without an account is only matched when the sender is that requester.
 
 ### Requesters Without an Account
 

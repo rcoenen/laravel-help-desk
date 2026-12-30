@@ -22,15 +22,17 @@ function sentMessageId(object $notification): string
 }
 
 it('matches an answer to a notification with its ticket', function (string $header, Closure $notification) {
-    $ticket = Ticket::factory()->create();
+    $ticket = Ticket::factory()->create(['requester_email' => 'jane@example.com']);
     Ticket::factory()->create();
 
-    $found = app(ThreadResolver::class)->resolve([
+    $answer = fn (string $from) => app(ThreadResolver::class)->resolve([
         $header => sentMessageId($notification($ticket)),
         'subject' => 'Re: '.$ticket->title,
+        'from_address' => $from,
     ]);
 
-    expect($found?->is($ticket))->toBeTrue();
+    expect($answer('Jane@example.com')?->is($ticket))->toBeTrue()
+        ->and($answer('operator@example.com'))->toBeNull();
 })->with(['in_reply_to', 'references'])->with([
     'new ticket' => [fn (Ticket $ticket) => new TicketCreatedNotification($ticket)],
     'new comment' => [fn (Ticket $ticket) => new NewCommentNotification($ticket, TicketComment::factory()->for($ticket)->create())],
