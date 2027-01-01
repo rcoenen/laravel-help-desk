@@ -151,6 +151,21 @@ function arrive(string $id, ?array $announced = null): InboundEmail
     ])->fresh();
 }
 
+it('keeps the verdict of the provider only when it is about the address we store', function (string|array $header, string $theirs, bool $kept) {
+    FakeMailbox::add('a', ['from' => $theirs, 'headers' => ['from' => $header], 'authentication' => ['dmarc' => 'pass']]);
+    $row = arrive('a');
+
+    expect($row->authentication)->toBe($kept ? ['dmarc' => 'pass'] : null)
+        ->and(strtolower((string) $row->from_address))->toBe(is_array($header) ? '' : 'jane@example.com');
+})->with([
+    'the same' => ['"Doe, Jane" <Jane@Example.com>', 'jane@example.com', true],
+    'another address' => ['jane@example.com', 'x@evil.example', false],
+    'in a comment' => ['<jane@example.com> (<x@evil.example>)', 'x@evil.example', false],
+    'in json' => ['"(<x@evil.example>) jane@example.com"', 'x@evil.example', false],
+    'behind null bytes' => ['"(\\\\\\u0000) <x@evil.example> (\\\\\\u0000(\\\\\\u0000()) jane@example.com (\\\\\\u0000))"', 'x@evil.example', false],
+    'two headers' => [['jane@example.com', 'x@evil.example'], 'x@evil.example', false],
+]);
+
 it('brings in a missed email from a later page, once', function () {
     Event::fake([InboundEmailRecovered::class]);
     FakeMailbox::add('young', ['message_id' => '<young@example.com>', 'created_at' => now()->subMinutes(5)->toIso8601ZuluString()]);

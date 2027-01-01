@@ -5,6 +5,7 @@ namespace JeffersonGoncalves\HelpDesk\Listeners;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Model;
 use JeffersonGoncalves\HelpDesk\Contracts\InboundEmailFilter;
+use JeffersonGoncalves\HelpDesk\Contracts\VerifiesSender;
 use JeffersonGoncalves\HelpDesk\Enums\HistoryAction;
 use JeffersonGoncalves\HelpDesk\Enums\TicketStatus;
 use JeffersonGoncalves\HelpDesk\Events\InboundEmailMatchedHigherChannel;
@@ -13,9 +14,8 @@ use JeffersonGoncalves\HelpDesk\Events\InboundEmailReceived;
 use JeffersonGoncalves\HelpDesk\Exceptions\EmailProcessingException;
 use JeffersonGoncalves\HelpDesk\Mail\AutomaticReplyDetector;
 use JeffersonGoncalves\HelpDesk\Mail\ChannelResolver;
+use JeffersonGoncalves\HelpDesk\Mail\Mailbox;
 use JeffersonGoncalves\HelpDesk\Mail\QuotedTextRemover;
-use JeffersonGoncalves\HelpDesk\Mail\SenderCheck;
-use JeffersonGoncalves\HelpDesk\Mail\SenderCheckResult;
 use JeffersonGoncalves\HelpDesk\Mail\ThreadResolver;
 use JeffersonGoncalves\HelpDesk\Models\Department;
 use JeffersonGoncalves\HelpDesk\Models\EmailChannel;
@@ -250,8 +250,8 @@ class ProcessInboundEmail implements ShouldQueue
     }
 
     /**
-     * Whether the receiving mail server vouches for the sender. Without a
-     * server to trust in the config nobody does.
+     * Whether the provider that received the mail vouches for the one address
+     * it comes from. A provider without a say on that vouches for nobody.
      */
     protected function senderIsVerified(InboundEmail $inboundEmail): bool
     {
@@ -259,9 +259,17 @@ class ProcessInboundEmail implements ShouldQueue
             return true;
         }
 
-        $trusted = array_values(array_filter((array) config('help-desk.email.inbound.trusted_authserv_ids', [])));
+        if (Mailbox::parse((string) $inboundEmail->from_address) === null) {
+            return false;
+        }
 
-        return SenderCheck::evaluate($inboundEmail->headers ?? [], $inboundEmail->from_address, $trusted) === SenderCheckResult::Passed;
+        foreach (app()->tagged(VerifiesSender::class) as $driver) {
+            if ($driver->getDriverName() === $inboundEmail->provider) {
+                return $driver->senderIsVerified($inboundEmail);
+            }
+        }
+
+        return false;
     }
 
     protected function isAutomatic(InboundEmail $inboundEmail): bool

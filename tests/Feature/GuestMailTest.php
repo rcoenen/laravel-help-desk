@@ -32,7 +32,6 @@ use JeffersonGoncalves\HelpDesk\Tests\TestUser;
 
 beforeEach(function () {
     Notification::fake();
-    config(['help-desk.email.inbound.trusted_authserv_ids' => ['mx.example.net']]);
     Event::listen(InboundEmailReceived::class, ProcessInboundEmail::class);
 
     $this->department = Department::factory()->create([
@@ -53,14 +52,17 @@ function guestMail(array $overrides = []): InboundEmail
 
     return app(InboundEmailService::class)->store(array_replace([
         'email_channel_id' => test()->channel->id,
+        'provider' => 'resend',
         'provider_id' => "guest-{$n}",
+        'fetched_at' => now(),
         'message_id' => "<guest-{$n}@example.com>",
         'from_address' => 'jane@example.com',
         'from_name' => 'Jane Doe',
         'to_addresses' => ['support@abc123.resend.app'],
         'subject' => 'A question',
         'text_body' => 'How does it work?',
-        'headers' => ['authentication-results' => 'mx.example.net; dkim=pass header.d=example.com'],
+        'headers' => [],
+        'authentication' => ['spf' => 'fail', 'dkim' => 'pass', 'dmarc' => 'pass'],
         'status' => 'pending',
     ], $overrides))->fresh();
 }
@@ -108,7 +110,7 @@ it('reopens for an answer marked as automatic, which a person may have typed, an
 
     $row = guestMail([
         'in_reply_to' => $answered,
-        'headers' => ['authentication-results' => 'mx.example.net; dkim=pass header.d=example.com', 'auto-submitted' => $autoSubmitted],
+        'headers' => ['auto-submitted' => $autoSubmitted],
     ]);
 
     expect($row->comment->ticket_id)->toBe($ticket->id)
@@ -124,11 +126,11 @@ it('gives any other answer a ticket of its own, with a private note', function (
 
     expect($row->ticket_id)->not->toBe($ticket->id)
         ->and($notes)->toContain($ticket->reference_number)
+        ->and(str_contains($notes, e(__('help-desk::emails.inbound.sender_not_verified'))))->toBe(isset($overrides['authentication']))
         ->and($ticket->comments()->count())->toBe(0);
 })->with([
     'from another address' => [['from_address' => 'joe@example.com']],
-    'from a forged address' => [['headers' => ['authentication-results' => 'mx.example.net; dkim=fail header.d=example.com; dmarc=fail header.from=example.com']]],
-    'with a result nobody vouches for' => [['headers' => ['authentication-results' => 'evil.example; dkim=pass header.d=example.com']]],
+    'from a forged address' => [['authentication' => ['spf' => 'pass', 'dkim' => 'fail', 'dmarc' => 'fail']]],
 ]);
 
 it('sends no confirmation to an automatic or an unverified sender', function (array $overrides) {
@@ -137,8 +139,8 @@ it('sends no confirmation to an automatic or an unverified sender', function (ar
     expect(Ticket::count())->toBe(1)
         ->and(OutboundEmail::count())->toBe(0);
 })->with([
-    'automatic' => [['headers' => ['authentication-results' => 'mx.example.net; dkim=pass header.d=example.com', 'auto-submitted' => 'auto-replied']]],
-    'unverified' => [['headers' => []]],
+    'automatic' => [['headers' => ['auto-submitted' => 'auto-replied']]],
+    'unverified' => [['authentication' => null]],
 ]);
 
 it('gives the confirmation the page an application names for it', function () {
@@ -205,17 +207,31 @@ it('sends the files of a reply along, and nothing when one is missing', function
     Event::assertDispatched(GuestMailFailed::class, fn (GuestMailFailed $event): bool => $event->comment->is($comment) && $event->ticket->is($ticket));
 });
 
-it('verifies nobody without a trusted server, unless the check is turned off', function () {
-    config(['help-desk.email.inbound.trusted_authserv_ids' => []]);
-    $ticket = guestMail()->ticket;
-    $answer = ['in_reply_to' => ourMail($ticket)];
+it('verifies a sender only when the provider vouches for one address', function (bool $verified, array $overrides) {
+    // What the sender writes in the mail itself never counts.
+    $mail = $overrides + ['headers' => ['authentication-results' => 'mx.example.net; dkim=pass header.d=example.com; dmarc=pass header.from=example.com']];
+    $ticket = guestMail($mail)->ticket;
+    $answer = ['in_reply_to' => ourMail($ticket, $overrides['from_address'] ?? 'jane@example.com')] + $mail;
 
-    expect($ticket->metadata['mail']['sender_verified'])->toBeFalse()
-        ->and(guestMail($answer)->ticket_id)->not->toBe($ticket->id);
+    expect($ticket->metadata['mail']['sender_verified'])->toBe($verified)
+        ->and(guestMail($answer)->ticket_id === $ticket->id)->toBe($verified);
 
     config(['help-desk.email.inbound.verify_sender' => false]);
 
     expect(guestMail($answer)->ticket_id)->toBe($ticket->id);
+})->with(function () {
+    foreach (['pass', 'fail', 'gray', 'processing_failed', 'unknown', 'new', null] as $dmarc) {
+        foreach (['pass', 'fail', 'gray', 'processing_failed', 'unknown', 'new', null] as $dkim) {
+            yield 'dmarc '.($dmarc ?? 'missing').', dkim '.($dkim ?? 'missing') => [
+                $dmarc === 'pass' || ($dmarc === 'gray' && $dkim === 'pass'),
+                ['authentication' => array_filter(['spf' => 'pass', 'dkim' => $dkim, 'dmarc' => $dmarc])],
+            ];
+        }
+    }
+
+    yield 'no verdict' => [false, ['authentication' => null]];
+    yield 'a provider without a say' => [false, ['provider' => 'mailgun']];
+    yield 'two addresses in From' => [false, ['from_address' => 'jane@example.com, joe@example.com']];
 });
 
 it('locks the department before it counts the tickets of today', function () {

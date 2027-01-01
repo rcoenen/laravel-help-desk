@@ -9,8 +9,6 @@ use JeffersonGoncalves\HelpDesk\Mail\Drivers\MailgunDriver;
 use JeffersonGoncalves\HelpDesk\Mail\Drivers\PostmarkDriver;
 use JeffersonGoncalves\HelpDesk\Mail\Drivers\ResendDriver;
 use JeffersonGoncalves\HelpDesk\Mail\Drivers\SendGridDriver;
-use JeffersonGoncalves\HelpDesk\Mail\SenderCheck;
-use JeffersonGoncalves\HelpDesk\Mail\SenderCheckResult;
 use JeffersonGoncalves\HelpDesk\Models\InboundEmail;
 
 it('keeps the mark of an automatic email that comes in through a webhook', function (string $controller, array $payload) {
@@ -164,13 +162,12 @@ it('fetches resend email content from the receiving api and decodes its headers'
         ->and($content['headers']['received'])->toBe(['from a by b', 'from c by d']);
 });
 
-it('keeps a repeated resend header in its order, so a result of the sender does not replace ours', function (array $headers) {
+it('keeps a repeated resend header in its order', function (array $headers) {
     Http::fake(['api.resend.com/*' => Http::response(['headers' => $headers])]);
 
     $content = (new ResendDriver)->fetchEmailContent('email_123', 're_test_key');
 
-    expect($content['headers']['authentication-results'])->toBe(['mx.example.net; dmarc=fail', 'mx.example.net; dmarc=pass header.from=example.com'])
-        ->and(SenderCheck::evaluate($content['headers'], 'jane@example.com', ['mx.example.net']))->toBe(SenderCheckResult::Failed);
+    expect($content['headers']['authentication-results'])->toBe(['mx.example.net; dmarc=fail', 'mx.example.net; dmarc=pass header.from=example.com']);
 })->with([
     'list' => [[
         ['name' => 'Authentication-Results', 'value' => 'mx.example.net; dmarc=fail'],

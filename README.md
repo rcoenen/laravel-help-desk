@@ -1404,7 +1404,7 @@ They can only read and answer by mail, which is set per department:
 
 Every mail to a guest gets a random `Message-ID` and is recorded under it in `help_desk_outbound_emails` before it is sent. `ThreadResolver::resolveAnswer($parsedEmail, $fromAddress)` finds the ticket an answer belongs to: `exact` when it names one of those mails and comes from the address that mail went to, otherwise at most a suggested `ticket`.
 
-An answer only joins a ticket, and a new ticket is only confirmed, when the sender is verified. That takes the name of your receiving mail server in `help-desk.email.inbound.trusted_authserv_ids`: without one, no sender is. Set `help-desk.email.inbound.verify_sender` to `false` to skip the check.
+An answer only joins a ticket, and a new ticket is only confirmed, when the sender is verified. The provider that received the mail says so: Resend does. For another one, implement `VerifiesSender` on its driver and tag it in the container with that interface; until then none of its senders is verified. Set `help-desk.email.inbound.verify_sender` to `false` to skip the check.
 
 A mail over the daily limit is held. `InboundEmail::held()` lists them, `InboundEmailService::heldCount()` counts them, and `InboundEmailService::release($inboundEmail)` opens one as a ticket after all.
 

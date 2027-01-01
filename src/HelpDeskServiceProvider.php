@@ -21,6 +21,7 @@ use JeffersonGoncalves\HelpDesk\Contracts\AttachmentRepository;
 use JeffersonGoncalves\HelpDesk\Contracts\CommentRepository;
 use JeffersonGoncalves\HelpDesk\Contracts\DepartmentRepository;
 use JeffersonGoncalves\HelpDesk\Contracts\TicketRepository;
+use JeffersonGoncalves\HelpDesk\Contracts\VerifiesSender;
 use JeffersonGoncalves\HelpDesk\Events\CommentAdded;
 use JeffersonGoncalves\HelpDesk\Events\InboundEmailReceived;
 use JeffersonGoncalves\HelpDesk\Events\TicketAssigned;
@@ -41,6 +42,7 @@ use JeffersonGoncalves\HelpDesk\Listeners\SendTicketClosedNotification;
 use JeffersonGoncalves\HelpDesk\Listeners\SendTicketCreatedNotification;
 use JeffersonGoncalves\HelpDesk\Listeners\SendTicketStatusChangedNotification;
 use JeffersonGoncalves\HelpDesk\Listeners\TrackSlaPause;
+use JeffersonGoncalves\HelpDesk\Mail\Drivers\ResendDriver;
 use JeffersonGoncalves\HelpDesk\Services\AttachmentService;
 use JeffersonGoncalves\HelpDesk\Services\AutomationService;
 use JeffersonGoncalves\HelpDesk\Services\CommentService;
@@ -152,6 +154,7 @@ class HelpDeskServiceProvider extends PackageServiceProvider
         $this->app->singleton(TicketEraser::class);
         $this->app->singleton(GuestLimit::class);
         $this->app->singleton(ConfirmationMailer::class);
+        $this->app->tag(ResendDriver::class, VerifiesSender::class);
 
         $this->bindRepositories();
 

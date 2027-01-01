@@ -109,6 +109,14 @@ class InboundEmailFetcher
             'attachments' => $this->attachments($inboundEmail, $apiKey, $content['attachment_count'], $content['attachment_ids']),
         ];
 
+        // A From can be written so that the provider reads another address in
+        // it than we do. Its verdict is then not about the one we store.
+        $judged = $this->emailParser->parse(['from' => $content['authenticated_sender']])['from_address'];
+
+        if (blank($judged) || strcasecmp($judged, (string) $fields['from_address']) !== 0) {
+            $fields['authentication'] = null;
+        }
+
         $named = (new InboundEmail($fields))->namedAddresses();
         $fields['email_channel_id'] = $this->channelResolver->resolve($named, $inboundEmail->provider)->id
             ?? $inboundEmail->email_channel_id;

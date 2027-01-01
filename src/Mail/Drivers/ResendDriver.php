@@ -7,12 +7,13 @@ use Generator;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
-use JeffersonGoncalves\HelpDesk\Contracts\EmailDriver;
+use JeffersonGoncalves\HelpDesk\Contracts\VerifiesSender;
 use JeffersonGoncalves\HelpDesk\Exceptions\EmailContentLockedException;
 use JeffersonGoncalves\HelpDesk\Exceptions\EmailProcessingException;
 use JeffersonGoncalves\HelpDesk\Models\EmailChannel;
+use JeffersonGoncalves\HelpDesk\Models\InboundEmail;
 
-class ResendDriver implements EmailDriver
+class ResendDriver implements VerifiesSender
 {
     public function poll(EmailChannel $channel): array
     {
@@ -94,6 +95,7 @@ class ResendDriver implements EmailDriver
             'html_body' => $data['html'] ?? null,
             'headers' => $headers,
             'authentication' => $data['authentication'] ?? null,
+            'authenticated_sender' => $data['from'] ?? null,
             'in_reply_to' => $this->headerAsString($headers, 'in-reply-to'),
             'references' => $this->headerAsString($headers, 'references'),
             'message_id' => $data['message_id'] ?? $this->headerAsString($headers, 'message-id'),
@@ -106,6 +108,19 @@ class ResendDriver implements EmailDriver
             'attachment_count' => is_array($data['attachments'] ?? null) ? count($data['attachments']) : null,
             'attachment_ids' => array_column($data['attachments'] ?? [], 'id'),
         ];
+    }
+
+    /**
+     * DMARC passes, or the domain has no usable DMARC record ("gray") and its
+     * own DKIM signature passes. Resend only says "pass" for a signature of
+     * the domain in From. SPF is left out because forwarding breaks it.
+     */
+    public function senderIsVerified(InboundEmail $inboundEmail): bool
+    {
+        $dmarc = $inboundEmail->authentication['dmarc'] ?? null;
+
+        return $dmarc === 'pass'
+            || ($dmarc === 'gray' && ($inboundEmail->authentication['dkim'] ?? null) === 'pass');
     }
 
     /**
