@@ -109,33 +109,12 @@ class TicketEraser
      */
     protected function eraseInboundEmails(Ticket $ticket): void
     {
-        $comments = $ticket->comments()->withTrashed();
-
-        $linked = InboundEmail::query()
+        InboundEmail::query()
             ->where('ticket_id', $ticket->getKey())
-            ->orWhereIn('comment_id', (clone $comments)->select('id'))
+            ->orWhereIn('comment_id', $ticket->comments()->withTrashed()->select('id'))
             // Another copy of the same email, which can still be on hold.
             ->orWhereIn('inbound_mail_id', InboundMail::query()->where('ticket_id', $ticket->getKey())->select('id'))
-            ->get();
-
-        // Before provider ids were kept, an email whose processing stopped
-        // halfway was never linked, but the ticket or reply made from it carries
-        // its message id. That id was unique then, and is not any more: when a
-        // linked email has it, that is the one and the other is someone else's.
-        $halfway = InboundEmail::query()
-            ->whereNull('provider_id')
-            ->whereNull('ticket_id')
-            ->whereNull('comment_id')
-            ->whereIn('message_id', (clone $comments)
-                ->whereNotNull('email_message_id')
-                ->pluck('email_message_id')
-                ->push($ticket->email_message_id)
-                ->filter()
-                ->diff($linked->pluck('message_id'))
-                ->values())
-            ->get();
-
-        $linked->concat($halfway)
+            ->get()
             ->each(fn (InboundEmail $inboundEmail) => $this->inboundEmails->erase($inboundEmail));
     }
 

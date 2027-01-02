@@ -313,21 +313,6 @@ it('keeps the file of a stored reply when the same upload is sent again and that
         ->and(Storage::disk('local')->allFiles())->toHaveCount(1);
 });
 
-it('keeps the file of a stored reply when a transaction around the same upload is rolled back', function () {
-    Storage::fake('local');
-    $ticket = app(TicketService::class)->create($this->data, $this->user);
-
-    app(CommentService::class)->addReply($ticket, $this->user, 'See the photo', $this->photo);
-
-    expect(fn () => $ticket->getConnection()->transaction(function () use ($ticket) {
-        app(CommentService::class)->addReply($ticket, $this->user, 'See the photo', $this->photo);
-
-        throw new RuntimeException('Too late');
-    }))->toThrow(RuntimeException::class, 'Too late')
-        ->and(TicketAttachment::count())->toBe(1)
-        ->and(Storage::disk('local')->allFiles())->toHaveCount(1);
-});
-
 it('stores no attachment when the disk refuses the file', function (Closure $store) {
     $ticket = app(TicketService::class)->create($this->data, $this->user);
     Storage::set('local', Mockery::mock(Filesystem::class, ['put' => false, 'putFileAs' => false]));

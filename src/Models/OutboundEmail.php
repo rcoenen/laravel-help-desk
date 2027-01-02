@@ -27,17 +27,9 @@ class OutboundEmail extends Model
 {
     use UsesHelpDeskConnection;
 
-    public const KIND_CREATED = 'created';
-
     public const KIND_CONFIRMATION = 'confirmation';
 
     public const KIND_REPLY = 'reply';
-
-    public const KIND_COMMENT_NOTICE = 'comment_notice';
-
-    public const KIND_STATUS = 'status';
-
-    public const KIND_CLOSED = 'closed';
 
     protected $table = 'help_desk_outbound_emails';
 

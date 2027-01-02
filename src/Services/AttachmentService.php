@@ -23,7 +23,6 @@ class AttachmentService implements AttachmentRepository
 {
     public function __construct(
         protected FileEraser $files,
-        protected UncommittedFiles $uncommitted,
     ) {}
 
     public function store(Ticket $ticket, UploadedFile $file, Model $uploadedBy, ?TicketComment $comment = null): TicketAttachment
@@ -89,11 +88,7 @@ class AttachmentService implements AttachmentRepository
                 throw new RuntimeException("Could not store the attachment [{$attributes['file_name']}] on disk [{$attributes['disk']}].");
             }
 
-            // The first cleans up after this transaction, also when its commit
-            // fails; the second after one the application has around it.
             StoredFiles::add($attributes['disk'], $path);
-            $this->uncommitted->track($ticket->getConnection(), $attributes['disk'], $path);
-
             $attributes['file_path'] = $path;
 
             $attachment = $ticket->attachments()->create($attributes);

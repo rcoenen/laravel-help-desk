@@ -9,14 +9,11 @@ use Illuminate\Support\Carbon;
 use JeffersonGoncalves\HelpDesk\Events\InboundEmailReceived;
 use JeffersonGoncalves\HelpDesk\Events\InboundEmailRecovered;
 use JeffersonGoncalves\HelpDesk\Jobs\FetchInboundEmail;
-use JeffersonGoncalves\HelpDesk\Mail\AddressList;
 use JeffersonGoncalves\HelpDesk\Mail\ChannelResolver;
-use JeffersonGoncalves\HelpDesk\Mail\Drivers\ResendDriver;
 use JeffersonGoncalves\HelpDesk\Mail\EmailParser;
 use JeffersonGoncalves\HelpDesk\Models\InboundEmail;
 use JeffersonGoncalves\HelpDesk\Models\InboundMail;
 use JeffersonGoncalves\HelpDesk\Models\Ticket;
-use Throwable;
 
 class InboundEmailService
 {
@@ -24,7 +21,6 @@ class InboundEmailService
         protected EmailParser $emailParser,
         protected ChannelResolver $channelResolver,
         protected AttachmentService $attachmentService,
-        protected ResendDriver $resendDriver,
     ) {}
 
     /**
@@ -69,8 +65,7 @@ class InboundEmailService
         $parsed = $this->withoutNullBytes($parsed);
         $providerId = (string) $parsed['email_id'];
 
-        $existing = InboundEmail::where('provider_id', $providerId)->first()
-            ?? $this->adoptEarlierRow($provider, $providerId, $parsed);
+        $existing = InboundEmail::where('provider_id', $providerId)->first();
 
         if ($existing) {
             return $existing;
@@ -127,15 +122,6 @@ class InboundEmailService
     public function markIgnored(InboundEmail $inboundEmail): void
     {
         $inboundEmail->markIgnored();
-    }
-
-    /**
-     * How many mails were held over the daily limit and wait for a release.
-     * List them with InboundEmail::held().
-     */
-    public function heldCount(): int
-    {
-        return InboundEmail::held()->count();
     }
 
     /**
@@ -371,81 +357,5 @@ class InboundEmailService
     protected function idFromMessageId(string $messageId): string
     {
         return 'message-id:'.hash('sha256', $messageId);
-    }
-
-    /**
-     * A row from before provider ids were kept already is this email, when that
-     * can be established. A Message-ID alone does not: the sender chooses it.
-     *
-     * @param  array<string, mixed>  $parsed
-     */
-    protected function adoptEarlierRow(string $provider, string $providerId, array $parsed): ?InboundEmail
-    {
-        if (blank($parsed['message_id'] ?? null)) {
-            return null;
-        }
-
-        $row = InboundEmail::where('message_id', $this->fit($parsed['message_id']))
-            ->whereNull('provider')
-            ->where(fn ($query) => $query->whereNull('provider_id')->orWhere('provider_id', 'like', 'message-id:%'))
-            ->get()
-            ->first(fn (InboundEmail $row): bool => $this->isSameArrival($row, $provider, $providerId, $parsed));
-
-        $row?->update(['provider' => $provider, 'provider_id' => $providerId, 'fetched_at' => $row->created_at]);
-
-        return $row;
-    }
-
-    /**
-     * By the provider's id in the payload when that was kept. Otherwise the
-     * sender, the subject, the addressees and the text have to be equal, and the
-     * row has to be written when the provider received the email, not before.
-     *
-     * @param  array<string, mixed>  $parsed
-     */
-    protected function isSameArrival(InboundEmail $row, string $provider, string $providerId, array $parsed): bool
-    {
-        $payload = json_decode((string) $row->raw_payload, true);
-        $knownId = $payload['data']['email_id'] ?? $payload['email_id'] ?? null;
-
-        if ($knownId !== null) {
-            return $knownId === $providerId;
-        }
-
-        $receivedAt = $this->receivedAt($parsed);
-        $email = $this->emailParser->parse($parsed);
-
-        return $receivedAt !== null
-            && $row->created_at !== null
-            && $row->created_at->betweenIncluded($receivedAt->copy()->subMinutes(5), $receivedAt->copy()->addDay())
-            && mb_strtolower((string) $row->from_address) === mb_strtolower((string) $this->fit($email['from_address']))
-            && (string) $row->subject === (string) $this->fit($email['subject'])
-            && AddressList::parse($row->to_addresses) === AddressList::parse($email['to_addresses'])
-            && $this->hasSameText($row, $provider, $providerId);
-    }
-
-    /**
-     * An arrival comes without its text, so that is fetched. When that fails the
-     * email counts as another one: a second ticket is better than a lost email.
-     */
-    protected function hasSameText(InboundEmail $row, string $provider, string $providerId): bool
-    {
-        if ($provider !== $this->resendDriver->getDriverName()) {
-            return false;
-        }
-
-        try {
-            $content = $this->withoutNullBytes($this->resendDriver->fetchEmailContent(
-                $providerId,
-                (string) config('help-desk.email.inbound.resend.api_key'),
-            ));
-        } catch (Throwable $e) {
-            report($e);
-
-            return false;
-        }
-
-        return (string) $row->text_body === (string) $content['text_body']
-            && (string) $row->html_body === (string) $content['html_body'];
     }
 }

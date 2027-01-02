@@ -329,8 +329,6 @@ return [
             'departments_without_reply_files' => [],
             'confirmation' => GuestTicketConfirmationNotification::class,
             'confirmation_view' => null,
-            // Whether they are told that their ticket changed status or closed.
-            'status' => true,
         ],
     ],
 

@@ -1,12 +1,10 @@
 <?php
 
 use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
 use JeffersonGoncalves\HelpDesk\Events\AttachmentAdded;
 use JeffersonGoncalves\HelpDesk\Events\AttachmentRemoved;
-use JeffersonGoncalves\HelpDesk\Models\PendingFileDeletion;
 use JeffersonGoncalves\HelpDesk\Models\Ticket;
 use JeffersonGoncalves\HelpDesk\Services\AttachmentService;
 use JeffersonGoncalves\HelpDesk\Tests\TestUser;
@@ -76,16 +74,4 @@ it('validates allowed extensions', function () {
 it('validates the file size limit', function () {
     expect($this->service->isWithinSizeLimit(1024))->toBeTrue()
         ->and($this->service->isWithinSizeLimit(999999))->toBeFalse();
-});
-
-it('keeps track of a file it could not delete when the outer transaction rolls back too', function () {
-    Storage::set('local', Mockery::mock(Storage::disk('local'))->makePartial()->shouldReceive('delete')->andReturn(false)->getMock());
-    Event::listen(AttachmentAdded::class, fn () => throw new RuntimeException('Refused.'));
-
-    DB::beginTransaction();
-    expect(fn () => $this->service->store($this->ticket, UploadedFile::fake()->create('doc.pdf', 50), $this->uploader))
-        ->toThrow(RuntimeException::class, 'Refused.');
-    DB::rollBack();
-
-    Storage::disk('local')->assertExists(PendingFileDeletion::sole()->path);
 });

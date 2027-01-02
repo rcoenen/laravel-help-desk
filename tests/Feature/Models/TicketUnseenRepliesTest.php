@@ -77,11 +77,7 @@ it('detects unseen replies from others, different morph types, and null authors 
             $operatorReply->id,
             $differentMorphSameId->id,
             $noAuthor->id,
-        ])
-        ->and($noReplies->hasUnseenReply())->toBeFalse()
-        ->and($operatorReply->hasUnseenReply())->toBeTrue()
-        ->and($differentMorphSameId->hasUnseenReply())->toBeTrue()
-        ->and($noAuthor->hasUnseenReply())->toBeTrue();
+        ]);
 });
 
 it('ignores own replies, internal notes, and system lines', function () {
@@ -110,20 +106,18 @@ it('ignores own replies, internal notes, and system lines', function () {
         'author_id' => null,
     ]);
 
-    expect($ticket->hasUnseenReply())->toBeFalse()
-        ->and(Ticket::query()->withUnseenReplies()->count())->toBe(0);
+    expect(Ticket::query()->withUnseenReplies()->count())->toBe(0);
 });
 
 it('does not count soft-deleted replies as unseen', function () {
     $ticket = makeUnseenTestTicket();
     $comment = makeUnseenTestComment($ticket);
 
-    expect($ticket->hasUnseenReply())->toBeTrue();
+    expect(Ticket::query()->withUnseenReplies()->count())->toBe(1);
 
     $comment->delete();
 
-    expect($ticket->hasUnseenReply())->toBeFalse()
-        ->and(Ticket::query()->withUnseenReplies()->count())->toBe(0);
+    expect(Ticket::query()->withUnseenReplies()->count())->toBe(0);
 });
 
 it('never moves the seen marker backwards, even from a stale model instance', function () {
@@ -137,7 +131,6 @@ it('never moves the seen marker backwards, even from a stale model instance', fu
     $originalSeenAt = $ticket->fresh()->requester_seen_at;
 
     expect($ticket->requester_seen_comment_id)->toBe($second->id)
-        ->and($ticket->hasUnseenReply())->toBeFalse()
         ->and(Ticket::query()->withUnseenReplies()->count())->toBe(0);
 
     $this->travel(5)->minutes();
@@ -150,13 +143,12 @@ it('never moves the seen marker backwards, even from a stale model instance', fu
 
     $third = makeUnseenTestComment($ticket);
 
-    expect($reloaded->hasUnseenReply())->toBeTrue()
-        ->and(Ticket::query()->withUnseenReplies()->pluck('id')->all())->toBe([$ticket->id]);
+    expect(Ticket::query()->withUnseenReplies()->pluck('id')->all())->toBe([$ticket->id]);
 
     $stale->markSeenByRequester($third);
 
     expect($ticket->fresh()->requester_seen_comment_id)->toBe($third->id)
-        ->and($ticket->fresh()->hasUnseenReply())->toBeFalse();
+        ->and(Ticket::query()->withUnseenReplies()->count())->toBe(0);
 });
 
 it('marks up to the latest public reply when called with no argument and rejects foreign comments', function () {
@@ -176,8 +168,7 @@ it('marks up to the latest public reply when called with no argument and rejects
     $ticket->markSeenByRequester();
 
     expect($ticket->requester_seen_comment_id)->toBe($reply->id)
-        ->and($ticket->fresh()->requester_seen_comment_id)->toBe($reply->id)
-        ->and($ticket->hasUnseenReply())->toBeFalse();
+        ->and($ticket->fresh()->requester_seen_comment_id)->toBe($reply->id);
 
     expect(fn () => $ticket->markSeenByRequester($foreignComment))
         ->toThrow(InvalidArgumentException::class);

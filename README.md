@@ -1402,11 +1402,13 @@ They can only read and answer by mail, which is set per department:
 | `mail_confirmation` | `app(ConfirmationMailer::class)->sendFor($ticket)` confirms a new ticket, once. Call it yourself after checking the sender; no event does |
 | `confirmation_once_a_day` | At most one confirmation a day per address |
 
+The reply and the confirmation are all a guest gets: no mail says that a ticket changed status or was closed.
+
 Every mail to a guest gets a random `Message-ID` and is recorded under it in `help_desk_outbound_emails` before it is sent. `ThreadResolver::resolveAnswer($parsedEmail, $fromAddress)` finds the ticket an answer belongs to: `exact` when it names one of those mails and comes from the address that mail went to, otherwise at most a suggested `ticket`.
 
 An answer only joins a ticket, and a new ticket is only confirmed, when the sender is verified. The provider that received the mail says so: Resend does. For another one, implement `VerifiesSender` on its driver and tag it in the container with that interface; until then none of its senders is verified. Set `help-desk.email.inbound.verify_sender` to `false` to skip the check.
 
-A mail over the daily limit is held. `InboundEmail::held()` lists them, `InboundEmailService::heldCount()` counts them, and `InboundEmailService::release($inboundEmail)` opens one as a ticket after all.
+A mail over the daily limit is held. `InboundEmail::held()` lists them and `InboundEmailService::release($inboundEmail)` opens one as a ticket after all.
 
 Replace the words through the translations, the body with a view of your own, or the whole mail with your own classes, all in `help-desk.notifications.guest`.
 

@@ -99,7 +99,7 @@ it('runs a guest ticket through create, reply and close', function () {
     expect($ticket->fresh()->first_response_at)->not->toBeNull()
         ->and($ticket->fresh()->isClosed())->toBeTrue()
         ->and($ticket->history()->oldest('id')->first()->performer_name)->toBe('Gerda Guest');
-    Notification::assertCount(4);
+    Notification::assertCount(3);
 });
 
 it('mails the reply text only when the department says so', function () {
@@ -121,8 +121,7 @@ it('mails the reply text only when the department says so', function () {
     $this->department->update(['reply_text_in_mail' => false]);
     $reply();
 
-    expect(mailsSent())->toHaveCount(2)
-        ->and(mailsSent()[1]->getTextBody().mailsSent()[1]->getHtmlBody())->not->toContain('fine');
+    expect(mailsSent())->toHaveCount(1);
 });
 
 it('never puts reply text in a mail to a requester with an account', function () {
@@ -141,23 +140,24 @@ it('never mails an internal note', function () {
     expect(mailsSent())->toBe([])->and(OutboundEmail::count())->toBe(0);
 });
 
-it('records every mail to a guest under the Message-ID it was sent with', function () {
+it('mails a guest the reply only, and records it under the Message-ID it was sent with', function () {
     $ticket = guestTicket();
     app(CommentService::class)->addGuestReply($ticket, 'guest@example.com', null, 'More.', [
         'email_message_id' => '<second@guest.example>',
     ]);
     $comment = app(CommentService::class)->addReply($ticket, $this->operator, 'Answer.');
     app(TicketService::class)->close($ticket);
+    app(TicketService::class)->reopen($ticket);
 
-    [$reply, $closed] = mailsSent();
-    $rows = OutboundEmail::query()->orderBy('id')->get();
+    expect(mailsSent())->toHaveCount(1);
 
-    expect($rows)->toHaveCount(2)
-        ->and($rows[0]->message_id)->toBe($reply->getHeaders()->get('Message-ID')->getBodyAsString())
-        ->and($rows[0]->message_id)->toEndWith('@example.org>')
-        ->and($rows[0]->comment_id)->toBe($comment->id)
-        ->and($rows[0]->to_address)->toBe('guest@example.com')
-        ->and($rows[1]->message_id)->toBe($closed->getHeaders()->get('Message-ID')->getBodyAsString())
+    $reply = mailsSent()[0];
+    $row = OutboundEmail::sole();
+
+    expect($row->message_id)->toBe($reply->getHeaders()->get('Message-ID')->getBodyAsString())
+        ->and($row->message_id)->toEndWith('@example.org>')
+        ->and($row->comment_id)->toBe($comment->id)
+        ->and($row->to_address)->toBe('guest@example.com')
         ->and($reply->getHeaders()->get('In-Reply-To')->getBodyAsString())->toBe('<second@guest.example>')
         ->and($reply->getHeaders()->get('References')->getBodyAsString())->toBe('<first@guest.example> <second@guest.example>');
 });

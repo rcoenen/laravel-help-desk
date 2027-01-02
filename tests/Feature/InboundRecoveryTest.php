@@ -466,31 +466,6 @@ it('waits for every attachment that was announced', function (array $listed) {
     'one listed twice' => [array_fill(0, 2, ['id' => 'a-scan.txt', 'filename' => 'scan.txt', 'content_type' => 'text/plain', 'size' => 7])],
 ]);
 
-it('takes an earlier row for an arrival only when it is the same email', function () {
-    $earlier = fn (string $from, string $text = "Hello\n") => InboundEmail::factory()->processed()->create([
-        'message_id' => '<one@example.com>', 'from_address' => $from, 'subject' => 'Two addresses', 'text_body' => $text,
-        'to_addresses' => ['support@abc123.resend.app'], 'created_at' => now()->subHours(2)->addMinute(),
-    ]);
-    $other = $earlier('joe@example.com');
-    FakeMailbox::add('a');
-
-    expect(arrive('a')->is($other))->toBeFalse()
-        ->and(Ticket::count())->toBe(1)
-        ->and($other->fresh()->provider_id)->toBeNull();
-
-    InboundEmail::query()->delete();
-    $same = $earlier('jane@example.com');
-    FakeMailbox::add('b');
-
-    expect(arrive('b')->is($same))->toBeTrue();
-
-    InboundEmail::query()->delete();
-    $changed = $earlier('jane@example.com', 'Something else');
-    FakeMailbox::add('c');
-
-    expect(arrive('c')->is($changed))->toBeFalse();
-});
-
 it('deletes the files of emails without a ticket at the end of the retention', function () {
     config(['help-desk.email.inbound.filters' => [CodeFilter::class], 'help-desk.email.inbound.recovery.max_attempts' => 1]);
     FakeMailbox::add('ignored', ['subject' => 'code 1234'], ['a.txt' => 'content']);

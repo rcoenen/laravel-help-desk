@@ -7,13 +7,10 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 use JeffersonGoncalves\HelpDesk\Concerns\MarksMailAsAutomated;
-use JeffersonGoncalves\HelpDesk\Models\OutboundEmail;
 use JeffersonGoncalves\HelpDesk\Models\Ticket;
-use JeffersonGoncalves\HelpDesk\Notifications\Concerns\MailsGuestRequester;
 
 class TicketCreatedNotification extends Notification implements ShouldQueue
 {
-    use MailsGuestRequester;
     use MarksMailAsAutomated;
     use Queueable;
 
@@ -46,10 +43,6 @@ class TicketCreatedNotification extends Notification implements ShouldQueue
                 'priority' => $this->ticket->priority->label(),
             ]))
             ->action(__('help-desk::notifications.ticket_created.action'), $this->ticket->notificationUrl($notifiable));
-
-        if ($this->isForGuest($notifiable)) {
-            return $this->forGuest($message, OutboundEmail::KIND_CREATED);
-        }
 
         if (config('help-desk.email.threading_enabled', true)) {
             $messageId = $this->generateMessageId();

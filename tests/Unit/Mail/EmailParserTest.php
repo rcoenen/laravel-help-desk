@@ -133,3 +133,64 @@ it('handles in_reply_to and references headers', function () {
     expect($result['in_reply_to'])->toBe('<original@example.com>')
         ->and($result['references'])->toBe('<ref1@example.com> <ref2@example.com>');
 });
+
+it('removes the earlier message from an answer, and nothing the sender typed', function (string $body, ?string $reply = null) {
+    expect($this->parser->cleanReply($body))->toBe($reply ?? $body)
+        ->and($this->parser->cleanReply(str_replace("\n", "\r\n", $body)))->toBe(str_replace("\n", "\r\n", $reply ?? $body));
+})->with([
+    'English' => ["Thanks.\n\nOn Mon, Jan 1, 2024 at 10:00 AM Alice <alice@example.com> wrote:\n> Earlier\n> message", 'Thanks.'],
+    'English over two lines' => ["Thanks.\n\nOn Mon, Jan 1, 2024 at 10:00 AM Alice Example\n<alice@example.com> wrote:\n> Earlier", 'Thanks.'],
+    'English without an address, over two lines' => ["Thanks.\n\nOn Monday, January 4, 2027 at 10:12 AM,\nSupport wrote:\n> Earlier", 'Thanks.'],
+    'English without marks, which can hold answers' => ["See my answers below.\n\nOn Mon, Jan 4, 2027 at 10:12 AM Support <s@example.com> wrote:\n\nDate of birth?\n3 May 1990"],
+    'Apple Mail' => ["Thanks.\n\nOn 1 Jan 2024, at 10:00, Alice <alice@example.com> wrote:\n\n> Earlier", 'Thanks.'],
+    'Dutch' => ["Bedankt!\n\nOp ma 1 jan. 2024 om 10:00 schreef Alice <alice@example.com>:\n> Eerder", 'Bedankt!'],
+    'Dutch over two lines' => ["Bedankt!\n\nOp ma 1 jan. 2024 om 10:00 schreef Alice Example <\nalice@example.com>:\n> Eerder", 'Bedankt!'],
+    'Dutch Apple Mail' => ["Akkoord.\n\nOp 1 jan 2024, om 10:00 heeft Alice van een Lange Naam\n<alice@example.com> het volgende geschreven:\n\n> Eerder", 'Akkoord.'],
+    'Dutch Thunderbird, two levels' => ["Dank.\n\nOp 04-01-2027 om 10:12 schreef Support:\n> Eerder\n>> Nog eerder", 'Dank.'],
+    'German' => ["Vielen Dank.\n\nAm Mo., 1. Jan. 2024 um 10:00 Uhr schrieb Alice <alice@example.com>:\n> Vorher", 'Vielen Dank.'],
+    'French' => ["Merci !\n\nLe lun. 1 janv. 2024 à 10:00, Alice <alice@example.com> a écrit\u{00A0}:\n> Avant", 'Merci !'],
+    'Spanish' => ["Gracias.\n\nEl lun, 1 ene 2024 a las 10:00, Alice <alice@example.com> escribió:\n> Antes", 'Gracias.'],
+    'Portuguese' => ["Obrigado.\n\nEm seg., 1 de jan. de 2024 às 10:00, Alice <alice@example.com> escreveu:\n> Antes", 'Obrigado.'],
+    'marks only' => ["Yes, please.\n\n> Can we go ahead?\n> Let us know.", 'Yes, please.'],
+    'Outlook' => ["Thanks.\n\nFrom: Support <s@example.com>\nSent: Monday, January 4, 2027 10:12 AM\nTo: Jan\nSubject: Hi\n\nEarlier", 'Thanks.'],
+    'Outlook with a divider' => ["Thanks.\n\n________________________________\nFrom: Alice <alice@example.com>\nSent: Monday, January 1, 2024 10:00 AM\nTo: Bob\nSubject: Hi\n\nEarlier", 'Thanks.'],
+    'Outlook with a banner' => ["Thanks.\n\n-----Original Message-----\nFrom: Alice\nSent: Monday, January 1, 2024 10:00 AM\nTo: Bob\nSubject: Hi\n\nEarlier", 'Thanks.'],
+    'Dutch Outlook with a banner' => ["Opgelost.\n\n-----Oorspronkelijk bericht-----\nVan: Alice\nVerzonden: maandag 1 januari 2024 10:00\nAan: Bob\nOnderwerp: Hulp\n\nEerder", 'Opgelost.'],
+    'Dutch Outlook with a date' => ["Dank.\n\nVan: Support <s@example.com>\nDatum: maandag 4 januari 2027 om 10:12\nAan: Jan\nCC: Piet\nOnderwerp: Re: vraag\n\nEerder", 'Dank.'],
+    'German Outlook' => ["Erledigt.\n\nVon: Alice\nGesendet: Montag, 1. Januar 2024 10:00\nAn: Bob\nBetreff: Aw: Hilfe\n\nVorher", 'Erledigt.'],
+    'French Outlook' => ["Merci.\n\nDe : Support <s@example.com>\nEnvoyé : lundi 4 janvier 2027 10:12\nÀ : Jan\nObjet : Re: q\n\nAvant", 'Merci.'],
+    'a sentence right above the attribution' => ["On Monday I can come.\nOn 4 Jan 2027 at 10:12 Jane wrote:\n> Earlier", 'On Monday I can come.'],
+    'nothing but a quote' => ["> Earlier\n> message"],
+    'nothing but a quote with its attribution' => ["On Mon, Jan 1, 2024 at 10:00 AM Alice wrote:\n> Earlier"],
+    'nothing but an Outlook message' => ["From: Alice\nSent: Monday, January 1, 2024 10:00 AM\nTo: Bob\nSubject: Hi\n\nEarlier"],
+    'answers between the quotes' => ["See below:\n\nOn Mon, Jan 1, 2024 at 10:00 AM Alice wrote:\n> Question 1?\nAnswer 1.\n> Question 2?\nAnswer 2."],
+    'an answer below the quote' => ["Op ma 4 jan 2027 om 10:12 schreef Support <s@example.com>:\n> Eerder\n\nMijn antwoord"],
+    'typed hours' => ["Hier de gegevens.\nVan: Bakkerij Jansen\nAantal: 32 uur\nTotaal: 2500 euro\nKlopt dit?\nGroet, Jan"],
+    'typed answers' => ["Details below.\nFrom: March 2026\nTotal: 2500 euro\nAnswer: yes, still working there\nPlease confirm."],
+    'a typed journey' => ["Our flight:\nFrom: Hanoi\nTo: Amsterdam\nDate: 3 January\nSubject: visit\nIs that fine?"],
+    'a typed journey with a time' => ["Mijn reis:\nVan: Hanoi\nNaar: Amsterdam\nDatum: 12 januari 10:30\nOnderwerp: ophalen\nKan dat?"],
+    'a typed appointment' => ["Van: Jan <jan@example.nl>\nDatum: 12 januari om 10:30\nWat moet ik meenemen?"],
+    'a typed date that looks like a time' => ["Mijn vraag:\nVan: Jan\nDatum: 12.01.2027\nOnderwerp: salaris"],
+    'typed lines about a parcel' => ["Ik heb het pakket gestuurd.\nVan: Utrecht\nVerzonden: 12 januari om 10:30\nHet is nog niet aangekomen, wat nu?"],
+    'an answer right below the attribution' => ["Zie onder.\n\nOp ma 4 jan 2027 om 10:12 schreef Support <s@example.com>:\nMijn antwoord is ja.\n> Gaat u akkoord?", "Zie onder.\n\nOp ma 4 jan 2027 om 10:12 schreef Support <s@example.com>:\nMijn antwoord is ja."],
+    'a typed sentence with a date above a quote' => ["On 4 January 2027 I wrote to my employer and he answered:\n> No", 'On 4 January 2027 I wrote to my employer and he answered:'],
+    'a typed sentence about a page above a quote' => ["On page 3 of the letter the IND wrote:\n> Rejected", 'On page 3 of the letter the IND wrote:'],
+    'a typed amount above a quote' => ["Op mijn loonstrook staat 14.50 per uur, mijn werkgever schreef:\n> klopt", 'Op mijn loonstrook staat 14.50 per uur, mijn werkgever schreef:'],
+    'a typed time above a quote' => ["On Monday at 10.30 my boss wrote:\n> No", 'On Monday at 10.30 my boss wrote:'],
+    'a typed line in dashes above a quote' => ["-- geen bericht gekregen --\n> Eerder", '-- geen bericht gekregen --'],
+    'typed dashes' => ["See below\n--- Original message from bank ---\nThe account is closed"],
+    'typed prose' => ["From: Amsterdam warehouse\nSent: yesterday afternoon\nPlease check the shipment."],
+    'a typed sentence above a mark' => ["Kijk:\nOp mijn loonstrook staat 2.500 euro, mijn werkgever schreef:\n> klopt", "Kijk:\nOp mijn loonstrook staat 2.500 euro, mijn werkgever schreef:"],
+    'a typed line in dashes above a header' => ["-- Ja, akkoord --\nVan: Support\nVerzonden: maandag 4 januari 2027 10:12\nOnderwerp: Hulp\n\nEerder", '-- Ja, akkoord --'],
+]);
+
+it('cleans a very long email in time', function (string $line) {
+    $start = microtime(true);
+    $this->parser->cleanReply(str_repeat($line, 30000)."\n> Earlier");
+
+    expect(microtime(true) - $start)->toBeLessThan(1.0);
+})->with([
+    'header lines' => "From: x\nTo: y\n",
+    'attributions' => "On 4 Jan 2027 at 10:12 x wrote:\n",
+    'one line' => 'On 4 Jan 2027 wrote ',
+]);

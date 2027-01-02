@@ -22,9 +22,7 @@ class SendCommentAddedNotification implements ShouldQueueAfterCommit
         $ticket = $event->ticket;
         $comment = $event->comment;
 
-        $mailsReplyText = $this->mailsReplyText($ticket, $comment);
-
-        if ($mailsReplyText) {
+        if ($this->mailsReplyText($ticket, $comment)) {
             $class = config('help-desk.notifications.guest.reply') ?? GuestReplyNotification::class;
 
             $ticket->notifyRequester(new $class($ticket, $comment));
@@ -36,8 +34,9 @@ class SendCommentAddedNotification implements ShouldQueueAfterCommit
 
         // Notify the ticket owner if the comment is not by them. Compared on
         // the stored keys rather than a loaded model, so this holds even when
-        // the requester belongs to another application.
-        if (! $mailsReplyText && ! $ticket->isRequesterComment($comment) && ! ($ticket->isFromGuest() && $comment->isNote())) {
+        // the requester belongs to another application. A guest has nowhere to
+        // read it, so they only get the reply itself.
+        if (! $ticket->isFromGuest() && ! $ticket->isRequesterComment($comment)) {
             $ticket->notifyRequester(new NewCommentNotification($ticket, $comment));
         }
 

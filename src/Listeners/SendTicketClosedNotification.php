@@ -14,7 +14,7 @@ class SendTicketClosedNotification implements ShouldQueueAfterCommit
             return;
         }
 
-        if ($event->ticket->isFromGuest() && ! config('help-desk.notifications.guest.status', true)) {
+        if ($event->ticket->isFromGuest()) {
             return;
         }
 

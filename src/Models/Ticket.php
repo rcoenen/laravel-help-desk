@@ -923,35 +923,6 @@ class Ticket extends Model
     }
 
     /**
-     * Whether this ticket has a public reply from someone other than the
-     * requester with an id above the requester's seen marker.
-     */
-    public function hasUnseenReply(): bool
-    {
-        $userType = $this->getAttribute('user_type');
-        $userId = $this->getAttribute('user_id');
-
-        return $this->comments()
-            ->public()
-            ->replies()
-            ->when(
-                $userType !== null && $userId !== null,
-                fn (Builder $query) => $query->where(function (Builder $author) use ($userType, $userId): void {
-                    $author->whereNull('author_type')
-                        ->orWhereNull('author_id')
-                        ->orWhere('author_type', '!=', $userType)
-                        ->orWhere('author_id', '!=', $userId);
-                }),
-            )
-            ->when($this->isFromGuest(), fn (Builder $query) => $query->whereNull('author_email'))
-            ->when(
-                $this->requester_seen_comment_id !== null,
-                fn (Builder $query) => $query->where('id', '>', $this->requester_seen_comment_id),
-            )
-            ->exists();
-    }
-
-    /**
      * Advance the requester's seen marker atomically. Never moves backwards,
      * even when called on a stale instance loaded before a newer mark.
      */

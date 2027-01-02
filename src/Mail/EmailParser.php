@@ -21,6 +21,16 @@ class EmailParser
         '/^Den\s.+\sskrev\s.+>\s*:$/iu',
     ];
 
+    /**
+     * A time and not a date: 10:12, 10.12 or 10h12, but not 10.12.2027.
+     */
+    protected const TIME_PATTERN = '/(?<![\d.])\d{1,2}[:.h]\d{2}(?![\d.])/i';
+
+    /**
+     * "________" or "-----Original Message-----" at the end of a text.
+     */
+    protected const DIVIDER_PATTERN = '/(^|\n)[ \t]*(_{20,}|-{5,}[^\n-]{0,40}(message|bericht|nachricht|mensaje|mensagem)[^\n-]{0,40}-{5,})$/iu';
+
     public function parse(array $rawData): array
     {
         return [
@@ -161,6 +171,94 @@ class EmailParser
         }
 
         return trim(implode("\n", array_slice($lines, 0, $end)));
+    }
+
+    /**
+     * The answer in an email that answers a ticket, without the earlier message
+     * below it. Stricter than cleanTextBody(): what is not clearly an earlier
+     * message stays, because it can be the sender's own answer below a question.
+     * Not for the first email of a ticket, where it can be what they forward. An
+     * email that holds nothing else is kept whole.
+     */
+    public function cleanReply(string $body): string
+    {
+        $lines = explode("\n", $body);
+        $end = $this->findMailHeader($lines);
+
+        if ($end === null) {
+            $end = count($lines);
+
+            while ($end > 0 && preg_match('/^\s*(>|$)/', $lines[$end - 1])) {
+                $end--;
+            }
+
+            if (! preg_grep('/^\s*>/', array_slice($lines, $end))) {
+                return trim($body);
+            }
+
+            $end -= $this->attributionLength($lines, $end);
+        }
+
+        $reply = trim(implode("\n", array_slice($lines, 0, $end)));
+        $reply = trim((string) preg_replace(self::DIVIDER_PATTERN, '', $reply));
+
+        return $reply === '' ? trim($body) : $reply;
+    }
+
+    /**
+     * The first line of the header Outlook puts above an earlier message that it
+     * does not mark. A sender can type "From:" too, so the header lines have to
+     * follow directly, among them a subject and when it was sent, with a time.
+     *
+     * @param  list<string>  $lines
+     */
+    protected function findMailHeader(array $lines): ?int
+    {
+        foreach (preg_grep('/^\s*(from|van|von|de|da)\s*:\s*\S/iu', $lines) ?: [] as $i => $line) {
+            $time = $subject = false;
+
+            foreach (array_slice($lines, $i + 1, 7) as $header) {
+                if (preg_match('/^\s*(sent|verzonden|gesendet|envoyé|enviado( el| em)?|enviada|date|datum|fecha|data)\s*:/iu', $header)) {
+                    $time = $time || preg_match(self::TIME_PATTERN, $header);
+                } elseif (preg_match('/^\s*(subject|onderwerp|betreff|objet|asunto|assunto)\s*:/iu', $header)) {
+                    $subject = true;
+                } elseif (! preg_match('/^(\s*(to|aan|an|à|para|a|b?cc|kopie|copie|cópia|reply-to)\s*:|[ \t]+\S)/iu', $header)) {
+                    break;
+                }
+            }
+
+            if ($time && $subject) {
+                return $i;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * How many lines right above a marked quote read like "On ... wrote:". Mail
+     * clients put a date and a time in it, and wrap a long one.
+     *
+     * @param  list<string>  $lines
+     */
+    protected function attributionLength(array $lines, int $end): int
+    {
+        foreach ([1, 2] as $length) {
+            $parts = array_map('trim', array_slice($lines, max(0, $end - $length), $length));
+            $line = implode(' ', $parts);
+
+            // A sentence of the sender can stand right above it
+            if ($length <= $end
+                && strlen($line) <= 500
+                && ($length === 1 || ! preg_match('/[.!?]$/', $parts[0]))
+                && preg_match('/\b(19|20)\d{2}\b|\b\d{1,2}([-\/.])\d{1,2}\2\d{2}\b/', $line)
+                && preg_match(self::TIME_PATTERN, $line)
+                && preg_match('/^(on|op|am|le|el|em|no dia|il|den)\s.*\b(wrote|geschreven|geschrieben|écrit|scritto|(schreef|schrieb|escribió|escreveu|skrev)\b[^:]*)\s*:$/iu', $line)) {
+                return $length;
+            }
+        }
+
+        return 0;
     }
 
     /**

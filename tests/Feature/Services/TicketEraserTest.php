@@ -58,11 +58,10 @@ it('erases a deleted ticket with its rows, inbound emails and files, and nothing
     $attachment = attachTo($this->ticket);
     Storage::disk('local')->put(dirname($attachment->file_path).'/lost-its-row.txt', 'x');
 
-    $comment = TicketComment::factory()->create(['ticket_id' => $this->ticket->id, 'email_message_id' => 'half@example.com']);
+    $comment = TicketComment::factory()->create(['ticket_id' => $this->ticket->id]);
     $comment->delete();
     InboundEmail::factory()->create(['ticket_id' => $this->ticket->id]);
     InboundEmail::factory()->create(['comment_id' => $comment->id]);
-    InboundEmail::factory()->create(['message_id' => 'half@example.com']);
 
     $this->ticket->delete();
 
@@ -145,19 +144,4 @@ it('leaves the email of someone else that has the same message id', function () 
     app(TicketEraser::class)->erase($this->ticket);
 
     expect($other->fresh())->status->toBe('pending')->from_address->not->toBeNull();
-});
-
-it('deletes a stored attachment when the transaction around it rolls back', function () {
-    $kept = attachTo($this->ticket)->file_path;
-
-    try {
-        DB::transaction(function () {
-            attachTo($this->ticket);
-
-            throw new RuntimeException('The next file failed.');
-        });
-    } catch (RuntimeException) {
-    }
-
-    expect(Storage::disk('local')->allFiles())->toBe([$kept]);
 });

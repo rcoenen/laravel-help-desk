@@ -143,6 +143,22 @@ it('sends no confirmation to an automatic or an unverified sender', function (ar
     'unverified' => [['authentication' => null]],
 ]);
 
+it('knows an automatic email by its headers or its sender', function (bool $automatic, array $overrides) {
+    expect(guestMail($overrides)->ticket->metadata['mail']['automatic'])->toBe($automatic);
+})->with([
+    'auto-submitted' => [true, ['headers' => ['auto-submitted' => 'auto-generated; owner-email="a@example.com"']]],
+    'auto-submitted twice' => [true, ['headers' => ['auto-submitted' => ['no', 'auto-replied']]]],
+    'precedence' => [true, ['headers' => ['Precedence' => 'bulk']]],
+    'x-autoreply' => [true, ['headers' => ['x-autoreply' => 'yes']]],
+    'x-autorespond' => [true, ['headers' => ['x-autorespond' => 1]]],
+    'a bounce' => [true, ['headers' => ['return-path' => '<>']]],
+    'a mail server' => [true, ['from_address' => 'MAILER-DAEMON@example.com']],
+    'an ordinary email' => [false, ['headers' => [
+        'auto-submitted' => 'no', 'precedence' => 'normal', 'x-autoreply' => 'no',
+        'return-path' => '<jane@example.com>', 'x-auto-response-suppress' => 'All',
+    ]]],
+]);
+
 it('gives the confirmation the page an application names for it', function () {
     $notification = new GuestTicketConfirmationNotification(guestMail()->ticket);
     expect($notification->toMail(new AnonymousNotifiable)->markdown)->not->toBeNull();
@@ -251,7 +267,6 @@ it('holds a mail over the daily limit until someone releases it', function () {
     $held = guestMail();
 
     expect(InboundEmail::held()->pluck('id')->all())->toBe([$held->id])
-        ->and(app(InboundEmailService::class)->heldCount())->toBe(1)
         ->and(Ticket::count())->toBe(2)
         ->and(app(InboundEmailService::class)->release($held))->toBeTrue()
         ->and(app(InboundEmailService::class)->release($held))->toBeFalse();

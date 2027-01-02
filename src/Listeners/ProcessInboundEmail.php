@@ -12,10 +12,9 @@ use JeffersonGoncalves\HelpDesk\Events\InboundEmailMatchedHigherChannel;
 use JeffersonGoncalves\HelpDesk\Events\InboundEmailProcessed;
 use JeffersonGoncalves\HelpDesk\Events\InboundEmailReceived;
 use JeffersonGoncalves\HelpDesk\Exceptions\EmailProcessingException;
-use JeffersonGoncalves\HelpDesk\Mail\AutomaticReplyDetector;
 use JeffersonGoncalves\HelpDesk\Mail\ChannelResolver;
+use JeffersonGoncalves\HelpDesk\Mail\EmailParser;
 use JeffersonGoncalves\HelpDesk\Mail\Mailbox;
-use JeffersonGoncalves\HelpDesk\Mail\QuotedTextRemover;
 use JeffersonGoncalves\HelpDesk\Mail\ThreadResolver;
 use JeffersonGoncalves\HelpDesk\Models\Department;
 use JeffersonGoncalves\HelpDesk\Models\EmailChannel;
@@ -44,6 +43,7 @@ class ProcessInboundEmail implements ShouldQueue
         protected ChannelResolver $channelResolver,
         protected GuestLimit $guestLimit,
         protected InboundFollowUp $followUp,
+        protected EmailParser $emailParser,
     ) {}
 
     public function handle(InboundEmailReceived $event): void
@@ -272,9 +272,26 @@ class ProcessInboundEmail implements ShouldQueue
         return false;
     }
 
+    /**
+     * Whether a program sent the email, by its headers or as a mail server that
+     * could not deliver. It decides only that nothing is sent back.
+     */
     protected function isAutomatic(InboundEmail $inboundEmail): bool
     {
-        return AutomaticReplyDetector::isAutomatic($inboundEmail->headers ?? [], $inboundEmail->from_address);
+        $headers = array_change_key_case($inboundEmail->headers ?? []);
+
+        // A header that occurs more than once is a list.
+        $has = fn (string $name, string $pattern): bool => (bool) preg_grep(
+            $pattern,
+            array_map('trim', array_filter((array) ($headers[$name] ?? []), 'is_scalar')),
+        );
+
+        return $has('auto-submitted', '/^(?!no([\s;(]|$))./i')
+            || $has('precedence', '/^(bulk|junk|list|auto_reply)\b/i')
+            || $has('x-autoreply', '/^(?!(no|false|0|off)$)./i')
+            || $has('x-autorespond', '/^(?!(no|false|0|off)$)./i')
+            || $has('return-path', '/^<\s*>$/')
+            || preg_match('/^(mailer-daemon|postmaster)@/i', (string) $inboundEmail->from_address);
     }
 
     /**
@@ -434,10 +451,7 @@ class ProcessInboundEmail implements ShouldQueue
      */
     protected function answerAsHtml(InboundEmail $inboundEmail): string
     {
-        $text = $this->plainText($inboundEmail);
-        $answer = trim(QuotedTextRemover::strip($text));
-
-        return nl2br(e($answer !== '' ? $answer : $text), false);
+        return nl2br(e($this->emailParser->cleanReply($this->plainText($inboundEmail))), false);
     }
 
     protected function plainText(InboundEmail $inboundEmail): string
